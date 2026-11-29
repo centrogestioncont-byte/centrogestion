@@ -7375,3 +7375,33 @@ Medido con su copia del 24/11, dos cuotas (868,59 + 700 R$ en PAGBANK CNPJ):
 v351 no dejaba ningún lote; v352 deja dos (170,44 y 127,36 USDT), los demás
 lotes intactos, y capital y *te sobran* idénticos a v351. Borrar una cuota
 quita solo su lote. 21 pestañas, 0 errores, 5 negativas cazadas.
+
+---
+
+## El precio de una mercancía prestada se corrige desde Préstamos (ARREGLO 271)
+
+Sus palabras del 29/11: *"lo vendí menos de lo que dije al principio, ya me han
+dado abonos pero el monto inicial no puedo editarlo; en Mercancía me dice que lo
+debo hacer desde Préstamos y desde Préstamos no tengo esta opción"*. El 241 la
+mandaba a Préstamos y allí solo se podía cambiar el cliente y la nota.
+
+**📦 Editar precio** sale solo en los préstamos con `desdeMercancia`
+(`editarPrecioPrestMerc`):
+
+- **Cambian JUNTOS el préstamo y la venta** (`capital`, `monto`, `cuotas`,
+  `usdt` y `venta.monto`, `venta.montoUsdt`). Uno solo dejaría dos precios.
+- **Todo escala por el mismo factor**: el interés queda en el mismo %, la
+  última cuota se lleva el redondeo, y la tasa del préstamo (`usdt/monto`) no
+  cambia — es la de los lotes de los abonos ya cobrados (ARREGLO 268).
+- **La ganancia va con la tasa del día de la venta**, como en el 241.
+- **No mueve ninguna cuenta ni ningún lote**: una mercancía prestada no tiene
+  cuenta detrás (ARREGLO 213).
+- **No baja de lo abonado** ni deja una cuota con más abonado del que vale.
+  Justo en lo abonado, el préstamo pasa a pagado.
+- **Un mes cerrado no se toca** (ARREGLO 155).
+
+Medido con su copia del 24/11 (más su abono de 116,32): YELIMAR, 845 → 700 R$.
+Ganancia de la venta 74,18 → 49,92, capital −24,34, utilidad de noviembre
+−24,26, *te sobran* −0,08 (lo que debe se valora a la tasa de hoy y la venta a
+la del día de la venta), cuentas y lotes idénticos. 21 pestañas, 0 errores,
+6 negativas cazadas.
