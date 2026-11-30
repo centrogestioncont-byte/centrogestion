@@ -15247,10 +15247,59 @@ console.log("\nARREGLO 256 · La imagen del día sale de los mismos números que
   ok(h.indexOf("20261115_v338")>-1, "la versión va dentro de la imagen");
   ok(!/var\(--/.test(h) && !/<table|<td|<th/.test(h), "colores propios (sin var(--) y sin <table> que herede los td/th globales");
   ok(/width:600px/.test(h), "ancho fijo, lo genere quien lo genere");
-  const im=sinComentarios(sacarFuncion("imagenDelDia"));
+  // ARREGLO 272: la descarga pasó a _descargarImagenFija, que comparten la foto
+  // del día y la del mes de egresos. La guardia mira las dos piezas juntas y
+  // exige que el día pase por ahí (si volviera a tener su copia, se separarían).
+  ok(/_descargarImagenFija\(_htmlImagenDia\(dia\)/.test(sinComentarios(sacarFuncion("imagenDelDia"))),
+     "la foto del día descarga por el camino compartido");
+  const im=sinComentarios(sacarFuncion("imagenDelDia")+"\n"+sacarFuncion("_descargarImagenFija"));
   ok(/windowWidth:W/.test(im) && /12000000/.test(im), "html2canvas recibe el ancho del marco y la escala se mide contra el presupuesto");
   ok(!/navigator\.share/.test(im), "se descarga, no se comparte (Android rechaza share tras una espera)");
   ok((im.match(/fin\(\)/g)||[]).length>=2, "el contenedor y el botón se reponen salga bien o falle");
+}
+
+// ── ARREGLO 272 · La foto del mes de egresos de la empresa ────────────────
+console.log("\nARREGLO 272 · La foto mensual de egresos suma lo que dibuja y aparta la mercancía");
+{
+  const src=["_egOperativos","_datosEgresosMes","_montoMon","_htmlImagenEgresos"].map(sacarFuncion).join("\n");
+  const esc=(t)=>String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
+  const f2=(v)=>(Math.round((+v||0)*100)/100).toFixed(2).replace(".",",");
+  const S={egresos:[
+      {id:1,d:"04/11/26",tipo:"empresa",pagada:true,cat:"GASTOS FIJOS EMPRESA",mot:"CLAUDE <x>",monto:601.2,mon:"BRL",usdt:110.53},
+      {id:2,d:"16/11/26",tipo:"empresa",pagada:true,cat:"GASTOS FIJOS EMPRESA",mot:"FLETE",monto:6933.08,mon:"VES",usdt:6.48},
+      {id:3,d:"02/11/26",tipo:"empresa",pagada:true,cat:"GASTOS JULIO",mot:"TARJETA",monto:700,mon:"BRL",usdt:117.5},
+      {id:4,d:"10/11/26",tipo:"empresa",pagada:true,cat:"Mercancía",mot:"LOTE 3",monto:186.37,mon:"BRL",usdt:33.3,fromArticulo:"a1"},
+      {id:5,d:"11/11/26",tipo:"empresa",pagada:true,cat:"OTROS",mot:"AJUSTE",monto:5,mon:"BRL",usdt:0.9,esAjuste:true},
+      {id:6,d:"20/11/26",tipo:"empresa",pagada:false,cat:"OTROS",mot:"LUZ",monto:130,mon:"BRL",usdt:23.2},
+      {id:7,d:"05/11/26",tipo:"personal",pagada:true,cat:"OTROS",mot:"PERSONAL",monto:99,mon:"BRL",usdt:17},
+      {id:8,d:"05/10/26",tipo:"empresa",pagada:true,cat:"OTROS",mot:"OCTUBRE",monto:50,mon:"BRL",usdt:9}],
+    compromisos:[]};
+  const filterByMes=(arr,mk)=>arr.filter(r=>{const p=String(r.d).split("/");return "20"+p[2]+"-"+p[1]===mk;});
+  const G=new Function("S","f2","_escAud","APP_VERSION","filterByMes","getCompromisosParaMes","getCmpPago","nombreCuentaEg","getMesLabel","_simMon",
+    src+"\nvar _IMG_EG_ANCHO=640; var _IMG_DIA_COL={fondo:'#000',tarjeta:'#111',linea:'#222',tx:'#fff',tx2:'#eee',tx3:'#ddd',ok:'#0f0',okSup:'#030',mal:'#f00',malSup:'#300',info:'#00f',infoSup:'#003',avi:'#ff0',aviSup:'#330'};\nreturn {_datosEgresosMes,_htmlImagenEgresos};")
+    (S,f2,esc,"20261130_v355",filterByMes,()=>[],()=>null,()=>"",(m,a)=>m+"/"+a,(m)=>({BRL:"R$",VES:"Bs"})[m]||m);
+  const d=G._datosEgresosMes("2026-11");
+  ok(d.oper.length===3 && Math.abs(d.totU-234.51)<1e-9, "el gasto del mes suma solo los pagados que bajan la ganancia", d.totU);
+  ok(d.oper.map(e=>e.id).join()==="3,1,2", "van por fecha", d.oper.map(e=>e.id).join());
+  ok(d.aparte.length===2 && Math.abs(d.aparteU-34.2)<1e-9 && Math.abs(d.bancoU-268.71)<1e-9,
+     "mercancía y ajustes van aparte y no suman (ARREGLOS 150, 156)", d.aparteU);
+  ok(d.totMon.BRL===1301.2 && d.totMon.VES===6933.08, "lo que salió en reales y en bolívares, sin convertir ni mezclar", JSON.stringify(d.totMon));
+  ok(d.pend.length===1 && d.pendU===23.2, "lo que falta por pagar sale aparte", d.pendU);
+  const fj=d.cats.find(c=>c.cat==="GASTOS FIJOS EMPRESA");
+  ok(d.cats[0].cat==="GASTOS JULIO" && fj && fj.mon.BRL===601.2 && fj.mon.VES===6933.08, "cada categoría dice su monto por moneda");
+  const h=G._htmlImagenEgresos("2026-11");
+  ok(h.indexOf("CLAUDE &lt;x&gt;")>-1 && h.indexOf("CLAUDE <x>")<0, "el motivo va escapado");
+  ok(h.indexOf("R$ 1301,20 · Bs 6933,08")>-1, "el total en su moneda se escribe con su símbolo, reales primero");
+  ok(h.indexOf("20261130_v355")>-1 && /width:640px/.test(h), "versión dentro y ancho fijo");
+  // La prueba de arriba inyecta su propio ancho; ésta mira el de verdad.
+  ok(/\nvar _IMG_EG_ANCHO=\d+;/.test(HTML), "el ancho de la foto del mes es un número fijo, no el de la pantalla");
+  ok(!/var\(--/.test(h) && !/<table|<td|<th/.test(h), "colores propios y sin <table> que herede los td/th globales");
+  ok(h.indexOf("PERSONAL")<0 && h.indexOf("OCTUBRE")<0, "ni personales ni otro mes");
+  const ie=sinComentarios(sacarFuncion("imagenEgresosMes"));
+  ok(/_descargarImagenFija\(_htmlImagenEgresos\(mes\),\s*"_imgEgCard",\s*_IMG_EG_ANCHO,\s*3/.test(ie), "descarga por el camino compartido, a escala 3");
+  const re=sinComentarios(sacarFuncion("rEgresos"));
+  ok(/_htmlBotonImagenEgresos\(mesKey\)/.test(re), "la pestaña Empresa lleva el botón");
+  ok(/imagenEgresosMes\(this\.previousElementSibling\.value/.test(sacarFuncion("_htmlBotonImagenEgresos")), "el botón usa el mes elegido en el selector");
 }
 
 // ── ARREGLO 257 · flyer RIS App vs WhatsApp ───────────────────────────────
