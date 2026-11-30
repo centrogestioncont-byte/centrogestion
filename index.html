@@ -3771,7 +3771,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261129_v354";
+var APP_VERSION = "20261130_v355";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -32471,20 +32471,29 @@ function _htmlImagenDia(dia){
 // hoja de compartir y dibujar la imagen tarda, así que se rechazaría (el fallo
 // del botón de compartir del ARREGLO 84). Ella la manda por WhatsApp.
 function imagenDelDia(dia, btn){
+  _descargarImagenFija(_htmlImagenDia(dia), "_imgDiaCard", _IMG_DIA_ANCHO, 2,
+    "Diario_"+String(dia).replace(/\//g,"-")+".png", btn);
+}
+// ARREGLO 272: el mismo camino de descarga para la foto del día y para la del
+// mes de egresos. Escrito dos veces, el día que uno de los dos aprenda algo
+// —el ancho del marco (ARREGLO 84), el tope de píxeles de Android— el otro se
+// queda con el fallo. `escMax` es lo nítida que se pide: la foto del mes va a 3
+// porque se lee con zoom en el teléfono, y el presupuesto de 12 M de píxeles
+// la baja sola si el mes es largo.
+function _descargarImagenFija(html, idCard, W, escMax, nombre, btn){
   if(typeof html2canvas==="undefined"){
     alert("No se pudo cargar el generador de imagen. Verifica tu conexión a internet e intenta de nuevo.");
     return;
   }
   var holder=document.createElement("div");
   holder.style.position="fixed"; holder.style.left="-99999px"; holder.style.top="0";
-  holder.innerHTML=_htmlImagenDia(dia);
+  holder.innerHTML=html;
   document.body.appendChild(holder);
-  var card=holder.querySelector("#_imgDiaCard");
-  var W=_IMG_DIA_ANCHO, H=Math.ceil(card.offsetHeight)||1;
+  var card=holder.querySelector("#"+idCard);
+  var H=Math.ceil(card.offsetHeight)||1;
   // La escala se MIDE contra un presupuesto de píxeles (ARREGLO 84): un día
-  // con muchas operaciones no puede pedir un lienzo que Android corte en
-  // silencio.
-  var esc=Math.max(1, Math.min(2, Math.sqrt(12000000/(W*H))));
+  // o un mes largo no puede pedir un lienzo que Android corte en silencio.
+  var esc=Math.max(1, Math.min(escMax||2, Math.sqrt(12000000/(W*H))));
   var rot=btn?btn.textContent:"";
   if(btn){ btn.disabled=true; btn.textContent="⏳ Generando…"; }
   var fin=function(){
@@ -32497,7 +32506,7 @@ function imagenDelDia(dia, btn){
     try{
       var a=document.createElement("a");
       a.href=canvas.toDataURL("image/png");
-      a.download="Diario_"+String(dia).replace(/\//g,"-")+".png";
+      a.download=nombre;
       document.body.appendChild(a); a.click(); document.body.removeChild(a);
     }catch(e){ alert("No se pudo descargar: "+e.message); }
     fin();
@@ -32505,6 +32514,147 @@ function imagenDelDia(dia, btn){
     fin();
     alert("No se pudo generar la imagen: "+(e&&e.message||e));
   });
+}
+
+// ── ARREGLO 272 · La foto del mes de egresos de la empresa ──
+// Sus palabras del 30/11: "así como yo puedo en la ganancia del día tomar como
+// una foto en alta definición, quiero que egresos me dé esa foto mensual" y
+// "que se vea el gasto en reales también, no solo $".
+//
+// Los números salen de la MISMA lista que la pestaña (S.egresos del mes, tipo
+// empresa) y la misma puerta que el Cierre (_egOperativos): el total del gasto
+// es la suma de las filas que se dibujan, así que la foto se puede sumar a mano.
+// Lo que salió del banco pero NO es gasto del mes —mercancía y ajustes de saldo
+// (ARREGLOS 143, 150, 156)— va aparte y no suma; sumado, la foto diría que el
+// mes gastó más de lo que dice el Cierre (el 34,27 contra el 34,28).
+//
+// "En reales" es lo que salió EN reales, por moneda, sin convertir: sumar reales
+// con bolívares da un número que no existe, y pasar el total en USDT a reales con
+// la tasa de hoy daría otra cifra que no es la que salió del banco.
+function _datosEgresosMes(mes){
+  var r2l=function(n){ return Math.round((parseFloat(n)||0)*100)/100; };
+  var eg=filterByMes(S.egresos||[],mes).filter(function(e){ return e.tipo==="empresa"; });
+  var dia=function(e){ var p=String(e.d||"").split("/"); return parseInt(p[0],10)||0; };
+  var orden=function(a,b){ return dia(a)-dia(b) || String(a.id).localeCompare(String(b.id)); };
+  var pag=eg.filter(function(e){ return e.pagada; }).sort(orden);
+  var oper=_egOperativos(pag);
+  var aparte=pag.filter(function(e){ return oper.indexOf(e)<0; });
+  var sumU=function(l){ return r2l(l.reduce(function(a,e){ return a+(parseFloat(e.usdt)||0); },0)); };
+  var porMon=function(l){ var m={}; l.forEach(function(e){ var k=e.mon||"BRL"; m[k]=(m[k]||0)+(parseFloat(e.monto)||0); });
+    Object.keys(m).forEach(function(k){ m[k]=r2l(m[k]); }); return m; };
+  var cats={};
+  oper.forEach(function(e){ var c=e.cat||"OTROS"; (cats[c]=cats[c]||[]).push(e); });
+  var catList=Object.keys(cats).map(function(c){ return {cat:c, usdt:sumU(cats[c]), mon:porMon(cats[c]), n:cats[c].length}; })
+    .sort(function(a,b){ return b.usdt-a.usdt; });
+  // Por pagar: lo mismo que la pestaña junta en "Por pagar" — los egresos sin
+  // pagar y los pagos programados de la empresa que no se han marcado este mes.
+  var pend=eg.filter(function(e){ return !e.pagada; }).map(function(e){ return {txt:e.mot, monto:e.monto, mon:e.mon||"BRL", usdt:r2l(e.usdt)}; })
+    .concat(getCompromisosParaMes(mes).filter(function(c){ var p=getCmpPago(c,mes); return c.tipo==="empresa" && !(p&&p.pagado); })
+      .map(function(c){ return {txt:c.nombre, monto:c.monto, mon:c.moneda||"BRL", usdt:r2l(c.usdt)}; }));
+  return {mes:mes, oper:oper, aparte:aparte, totU:sumU(oper), totMon:porMon(oper), cats:catList,
+    aparteU:sumU(aparte), bancoU:sumU(pag), pend:pend, pendU:r2l(pend.reduce(function(a,x){ return a+x.usdt; },0))};
+}
+function _montoMon(v, mon){
+  var s=_simMon(mon);
+  return mon==="USDT" ? f2(v)+" USDT" : s+" "+f2(v);
+}
+var _IMG_EG_ANCHO=640;
+function _htmlImagenEgresos(mes){
+  var C=_IMG_DIA_COL, d=_datosEgresosMes(mes), W=_IMG_EG_ANCHO;
+  var p=mes.split("-"), titulo=getMesLabel(p[1],p[0]);
+  var monTxt=function(m){ return Object.keys(m).sort(function(a,b){ return a==="BRL"?-1:b==="BRL"?1:a.localeCompare(b); })
+    .map(function(k){ return _montoMon(m[k],k); }).join(" · "); };
+  var cols="grid-template-columns:52px 1fr 130px 82px";
+  var celda=function(t,ex){ return "<div style='padding:7px 6px;font-size:13px;color:"+C.tx+";"+(ex||"")+"'>"+t+"</div>"; };
+  var cab="<div style='display:grid;"+cols+";background:"+C.linea+";border-radius:6px 6px 0 0'>"+
+    ["FECHA","EN QUÉ","MONTO","USDT"].map(function(h,i){
+      return "<div style='padding:7px 6px;font-size:11.5px;font-weight:700;color:"+C.tx3+";text-align:"+(i>=2?"right":"left")+"'>"+h+"</div>";
+    }).join("")+"</div>";
+  var fila=function(e){
+    var cta=e.cuentaId?nombreCuentaEg(e.cuentaId):"";
+    return "<div style='display:grid;"+cols+";border-bottom:1px solid "+C.linea+"'>"+
+      celda(_escAud(String(e.d||"").slice(0,5)),"color:"+C.tx2)+
+      celda(_escAud(e.mot||"")+"<div style='font-size:11.5px;color:"+C.tx3+";margin-top:2px'>"+
+        _escAud(e.cat||"OTROS")+(cta?" · "+_escAud(cta):"")+"</div>","word-break:break-word")+
+      celda(_escAud(_montoMon(parseFloat(e.monto)||0, e.mon||"BRL")),"text-align:right;white-space:nowrap")+
+      celda("$"+f2(e.usdt),"text-align:right;font-weight:700;color:"+C.mal)+
+    "</div>";
+  };
+  var barras=d.cats.map(function(c){
+    var pct=d.totU>0?Math.round(c.usdt/d.totU*100):0;
+    return "<div style='margin-bottom:9px'>"+
+      "<div style='display:flex;justify-content:space-between;gap:8px;font-size:13px'>"+
+        "<span style='color:"+C.tx+";font-weight:700'>"+_escAud(c.cat)+"</span>"+
+        "<span style='color:"+C.mal+";font-weight:800;white-space:nowrap'>$"+f2(c.usdt)+" <span style='color:"+C.tx3+";font-weight:400'>"+pct+"%</span></span></div>"+
+      "<div style='display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:3px'>"+
+        "<div style='flex:1;background:"+C.linea+";border-radius:5px;height:8px;overflow:hidden'><div style='height:100%;background:"+C.mal+";width:"+pct+"%'></div></div>"+
+        "<span style='font-size:12px;color:"+C.tx2+";white-space:nowrap'>"+_escAud(monTxt(c.mon))+"</span></div>"+
+    "</div>";
+  }).join("");
+  var aparte=d.aparte.length?
+    "<div style='margin-top:14px;padding-top:10px;border-top:1px dashed "+C.linea+"'>"+
+      "<div style='font-size:11.5px;font-weight:700;color:"+C.info+";text-transform:uppercase;margin-bottom:4px'>Salió del banco pero NO es gasto del mes · $"+f2(d.aparteU)+"</div>"+
+      "<div style='font-size:12px;color:"+C.tx3+";margin-bottom:6px'>Mercancía (es inversión: sigue siendo tuya) y ajustes de saldo. No suman arriba.</div>"+
+      d.aparte.map(fila).join("")+
+    "</div>":"";
+  var pend=d.pend.length?
+    "<div style='margin-top:14px;padding-top:10px;border-top:1px dashed "+C.linea+"'>"+
+      "<div style='font-size:11.5px;font-weight:700;color:"+C.avi+";text-transform:uppercase;margin-bottom:6px'>Por pagar todavía · $"+f2(d.pendU)+"</div>"+
+      d.pend.map(function(x){
+        return "<div style='display:flex;justify-content:space-between;gap:8px;background:"+C.aviSup+";border-radius:8px;padding:6px 10px;margin-bottom:4px;font-size:13px;color:"+C.avi+"'>"+
+          "<span>"+_escAud(x.txt||"")+"</span><span style='white-space:nowrap;font-weight:700'>"+_escAud(_montoMon(parseFloat(x.monto)||0,x.mon))+" · $"+f2(x.usdt)+"</span></div>";
+      }).join("")+
+    "</div>":"";
+  var ahora=new Date();
+  var hora=String(ahora.getDate()).padStart(2,"0")+"/"+String(ahora.getMonth()+1).padStart(2,"0")+" "+
+           String(ahora.getHours()).padStart(2,"0")+":"+String(ahora.getMinutes()).padStart(2,"0");
+  return "<div id='_imgEgCard' style='width:"+W+"px;box-sizing:border-box;background:"+C.fondo+";padding:18px;"+
+      "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:"+C.tx+"'>"+
+    "<div style='background:"+C.tarjeta+";border:1px solid "+C.linea+";border-radius:12px;padding:16px'>"+
+      "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px'>"+
+        "<div><div style='font-size:20px;font-weight:800;color:"+C.tx+"'>💸 Egresos de la empresa</div>"+
+          "<div style='font-size:14px;color:"+C.tx2+";margin-top:3px'>"+_escAud(titulo)+" · "+d.oper.length+" gasto"+(d.oper.length===1?"":"s")+"</div></div>"+
+        "<div style='text-align:right'><div style='font-size:26px;font-weight:900;color:"+C.mal+";white-space:nowrap'>$"+f2(d.totU)+"</div>"+
+          "<div style='font-size:11.5px;color:"+C.tx3+"'>gastado en el mes · USDT</div></div>"+
+      "</div>"+
+      (Object.keys(d.totMon).length?
+        "<div style='background:"+C.malSup+";border-radius:8px;padding:9px 12px;margin-bottom:14px'>"+
+          "<div style='font-size:11.5px;color:"+C.tx3+";font-weight:700;text-transform:uppercase'>Lo que salió, en su moneda</div>"+
+          "<div style='font-size:17px;font-weight:800;color:"+C.mal+";margin-top:3px'>"+_escAud(monTxt(d.totMon))+"</div></div>":"")+
+      (barras?"<div style='font-size:11.5px;color:"+C.tx3+";font-weight:700;text-transform:uppercase;margin-bottom:8px'>En qué se fue</div>"+barras:"")+
+      (d.oper.length?"<div style='font-size:11.5px;color:"+C.tx3+";font-weight:700;text-transform:uppercase;margin:14px 0 6px'>Gasto por gasto</div>"+
+        cab+d.oper.map(fila).join("")+
+        "<div style='display:grid;"+cols+";background:"+C.linea+";border-radius:0 0 6px 6px'>"+
+          celda("")+celda("<b>Total</b>")+celda("","")+celda("<b>$"+f2(d.totU)+"</b>","text-align:right;color:"+C.mal)+"</div>"
+        :"<div style='font-size:13px;color:"+C.tx3+";padding:10px 0'>Sin gastos de la empresa este mes.</div>")+
+      aparte+pend+
+    "</div>"+
+    // La versión va DENTRO de la imagen (ARREGLO 84).
+    "<div style='font-size:11px;color:"+C.tx3+";text-align:right;margin-top:8px'>Centro de Gestión · "+_escAud(APP_VERSION)+" · generada "+hora+"</div>"+
+  "</div>";
+}
+function imagenEgresosMes(mes, btn){
+  _descargarImagenFija(_htmlImagenEgresos(mes), "_imgEgCard", _IMG_EG_ANCHO, 3, "Egresos_empresa_"+mes+".png", btn);
+}
+// El mes que se fotografía. Egresos enseña solo el mes en curso, pero el día 1
+// lo que se quiere mandar es el mes que acaba de cerrar: por eso el selector
+// lista los meses con egresos de la empresa. Vive en S, no en el DOM, para que un
+// repintado no lo devuelva al mes en curso (ARREGLO 165).
+function _htmlBotonImagenEgresos(mesKey){
+  var set={}; set[mesKey]=true;
+  (S.egresos||[]).forEach(function(e){
+    if(e.tipo!=="empresa") return;
+    var m=getMesAnio(e.d); if(!m.mes) return;
+    set[m.anio+"-"+String(parseInt(m.mes)).padStart(2,"0")]=true;
+  });
+  var meses=Object.keys(set).sort().reverse().slice(0,12);
+  var sel=(S._egImgMes&&set[S._egImgMes])?S._egImgMes:mesKey;
+  return "<div style='display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-bottom:12px'>"+
+    "<select onchange='S._egImgMes=this.value' style='width:auto;flex:0 1 auto;font-size:12px;padding:6px 8px;border-radius:8px;border:1px solid var(--ln);background:var(--sup);color:var(--tx);font-family:inherit'>"+
+      meses.map(function(k){ var q=k.split("-"); return "<option value='"+k+"'"+(k===sel?" selected":"")+">"+getMesLabel(q[1],q[0])+"</option>"; }).join("")+
+    "</select>"+
+    "<button type='button' onclick='imagenEgresosMes(this.previousElementSibling.value,this)' style='background:none;border:1px solid var(--ln);color:var(--tx2);padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>📸 Imagen del mes</button>"+
+  "</div>";
 }
 function rDiario(){
   // Default to "todos" if current month has no ops, so user sees all data
@@ -40402,6 +40552,7 @@ function rEgresos(){
           // qué está hecho el número, no una cuenta que no es la suya.
           : "remesas + ganancia extra − gastos · lo mismo que el Cierre")+"</div></div>"+
     "</div>"+
+    _htmlBotonImagenEgresos(mesKey)+
     (catEmpSort.length?
       "<div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:10px'>📊 Distribución empresa</div>"+
       "<div style='display:flex;flex-direction:column;gap:7px;margin-bottom:16px'>"+
