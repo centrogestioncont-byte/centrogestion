@@ -15761,5 +15761,53 @@ console.log("\nARREGLO 270 · liquidación múltiple: saldo por creditCuentaRep 
      "borrar esa cuota saca sus 300 R$ y quita SU lote, no el del otro préstamo", JSON.stringify({saldo:S.cuentas[0].saldo,quitados}));
 }
 
+// ── ARREGLO 271 · editar el precio de una mercancía que salió como préstamo ──
+console.log("\nARREGLO 271 · el precio de una mercancía prestada se corrige desde Préstamos");
+{
+  const correr=(nuevoTxt, prest, art, extra)=>{
+    const avisos=[];
+    const S={prestamos:[prest], articulos:[art]};
+    const env=Object.assign({S, permisoEdicion:()=>true, _artDe:id=>S.articulos.find(a=>String(a.id)===String(id)),
+      _mesDeMercancia:()=>"2026-11", cierreGuardadoDeMes:()=>null, _comaCab:x=>x, _leerNumero:t=>parseFloat(String(t).replace(",",".")),
+      prompt:()=>nuevoTxt, alert:m=>avisos.push(m), confirm:()=>true, f2:x=>(Math.round(x*100)/100).toFixed(2),
+      _costoArticulo:a=>a.costoUsdt, moraPendiente:()=>0, td:()=>"2026-11-29", logAudit:()=>{}, saveData:()=>{}, R:()=>{},
+      ajusteCuentaEgreso:()=>{ throw new Error("no debía mover cuentas"); }, creditCuentaRep:()=>{ throw new Error("no debía mover cuentas"); }}, extra||{});
+    const n=Object.keys(env);
+    new Function(...n, sacarFuncion("editarPrecioPrestMerc")+"\neditarPrecioPrestMerc("+prest.id+");")(...n.map(x=>env[x]));
+    return {p:S.prestamos[0], a:S.articulos[0], avisos};
+  };
+  // Su caso: YELIMAR, 845 R$ sin interés, 476,07 abonados, baja a 700.
+  const pY=()=>({id:9,desc:"YELIMAR",mon:"BRL",monto:845,capital:845,usdt:141.41,estado:"activo",desdeMercancia:5,monedaOrigen:"BRL",capitalOrigen:845,
+    cuotas:[{n:1,fecha:"23/12/26",iso:"2026-12-23",monto:845}], abonos:[{id:1,monto:359.75,cuotaN:1},{id:2,monto:116.32,cuotaN:1}]});
+  const aY=()=>({id:5,nombre:"AVON",costoUsdt:57.4,venta:{cobro:"prestamo",prestamoId:9,monto:845,mon:"BRL",montoUsdt:141.41}});
+  let r=correr("700", pY(), aY());
+  ok(r.p.capital===700 && r.p.monto===700 && r.p.cuotas[0].monto===700, "préstamo y cuota pasan a 700", JSON.stringify(r.p));
+  ok(r.a.venta.monto===700 && Math.abs(r.a.venta.montoUsdt-117.1444)<0.0001, "la venta en Mercancía cambia con él, a la tasa del día de la venta", JSON.stringify(r.a.venta));
+  ok(Math.abs(r.p.usdt/r.p.monto-141.41/845)<0.00002, "la tasa del préstamo (usdt/monto) no cambia: los lotes de abonos ya cobrados siguen valiendo");
+  ok(r.p.estado==="activo" && r.p.ediciones.length===1 && r.a.venta.ediciones.length===1, "sigue activo y queda la historia en los dos");
+  r=correr("400", pY(), aY());
+  ok(r.p.capital===845 && r.a.venta.monto===845 && /ya te abonó 476.07/.test(r.avisos[0]||""), "no deja bajar de lo abonado y no toca nada", r.avisos[0]);
+  r=correr("476,07", pY(), aY());
+  ok(r.p.estado==="pagado" && r.p.montoCobrado===476.07, "justo en lo abonado: queda pagado");
+  // Con interés y dos cuotas: el % se mantiene y las cuotas suman el monto nuevo.
+  const pI={id:7,desc:"ABEL",mon:"BRL",monto:954.1,capital:870,usdt:165.2,estado:"activo",desdeMercancia:3,
+    cuotas:[{n:1,monto:477.05},{n:2,monto:477.05}], abonos:[]};
+  const aI={id:3,nombre:"RELOJ",costoUsdt:100,venta:{cobro:"prestamo",prestamoId:7,monto:870,mon:"BRL",montoUsdt:165.2}};
+  r=correr("800", pI, aI);
+  ok(Math.abs(r.p.monto/r.p.capital-954.1/870)<0.0001 && Math.round((r.p.cuotas[0].monto+r.p.cuotas[1].monto)*100)/100===r.p.monto,
+     "con interés: el mismo % y las cuotas suman exacto el monto nuevo", JSON.stringify(r.p.cuotas));
+  // Mes cerrado: no toca nada.
+  r=correr("700", pY(), aY(), {cierreGuardadoDeMes:()=>({})});
+  ok(r.p.capital===845 && /mes que ya cerraste/.test(r.avisos[0]||""), "un mes cerrado no se toca");
+  // Una cuota que quedaría con más abonado del que vale.
+  const p2={id:8,desc:"X",mon:"BRL",monto:1000,capital:1000,usdt:200,estado:"activo",desdeMercancia:4,
+    cuotas:[{n:1,monto:500},{n:2,monto:500}], abonos:[{id:1,monto:500,cuotaN:1}]};
+  r=correr("600", p2, {id:4,nombre:"Y",costoUsdt:50,venta:{cobro:"prestamo",prestamoId:8,monto:1000,mon:"BRL",montoUsdt:200}});
+  ok(r.p.capital===1000 && /cuota 1/.test(r.avisos[0]||""), "no deja una cuota con más abonado del que vale");
+  // El botón solo sale en los préstamos de mercancía, y Mercancía manda a él.
+  ok(/\(p\.desdeMercancia\?"<button onclick='editarPrecioPrestMerc\(/.test(HTML), "el botón 📦 Editar precio sale solo si el préstamo viene de mercancía");
+  ok(/📦 Editar precio/.test(sacarFuncion("editarVentaArt")), "Mercancía dice dónde está el botón");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);

@@ -3771,7 +3771,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261127_v353";
+var APP_VERSION = "20261129_v354";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -14680,7 +14680,7 @@ function editarVentaArt(id){
   var a=_artDe(id); if(!a||!a.venta) return;
   var v=a.venta;
   if(v.cobro==="prestamo"){
-    alert("Este artículo salió como préstamo.\n\nEl monto se corrige desde la pestaña Préstamos.");
+    alert("Este artículo salió como préstamo.\n\nEl monto se corrige desde la pestaña Préstamos, con el botón 📦 Editar precio de ese préstamo.");
     return;
   }
   var mk=_mesDeMercancia(v);
@@ -14738,6 +14738,108 @@ function editarVentaArt(id){
   v.ediciones.push({ts:Date.now(), antes:viejo, ahora:nuevo, usdtAntes:usdtViejo});
   v.monto=nuevo; v.montoUsdt=usdtNuevo;
   logAudit("MERCANCIA_VENTA_EDITADA", a.nombre+": "+f2(viejo)+" → "+f2(nuevo)+" "+v.mon);
+  saveData(); R();
+}
+
+// ARREGLO 271 · EDITAR EL PRECIO DE UNA MERCANCÍA QUE SALIÓ COMO PRÉSTAMO
+// ──────────────────────────────────────────────────────────────────
+// Sus palabras del 29/11: "lo vendí menos de lo que dije al principio, ya me
+// han dado abonos pero el monto inicial no puedo editarlo; en Mercancía me dice
+// que lo debo hacer desde Préstamos y desde Préstamos no tengo esta opción".
+// editarVentaArt (ARREGLO 241) la mandaba aquí y aquí no había nada.
+//
+//   · Cambian JUNTOS el préstamo (capital, monto, cuotas, usdt) y la venta en
+//     Mercancía (monto, montoUsdt). Uno solo dejaría dos precios distintos
+//     para la misma venta.
+//   · Todo escala por el MISMO factor: el interés queda en el mismo %, y la
+//     tasa del préstamo (p.usdt/p.monto) no cambia. Esa tasa es con la que
+//     nacieron los lotes de los abonos ya cobrados (ARREGLO 268), así que
+//     esos lotes siguen siendo correctos sin tocarlos.
+//   · La ganancia se recalcula con la tasa DEL DÍA DE LA VENTA, como en el
+//     241: corregir un precio no puede cambiar a cuánto se vendió el USDT.
+//   · No mueve ninguna cuenta ni ningún lote: una mercancía prestada no tiene
+//     cuenta detrás (ARREGLO 213). Lo cobrado ya entró y se queda.
+//   · No puede quedar por debajo de lo abonado, ni dejar una cuota con más
+//     abonado del que vale: ese cobro de más no tiene dónde ir.
+//   · Un mes CERRADO no se toca (ARREGLO 155).
+function editarPrecioPrestMerc(id){
+  if(!permisoEdicion()) return;
+  var p=(S.prestamos||[]).find(function(x){return String(x.id)===String(id);});
+  if(!p||!p.desdeMercancia) return;
+  var a=_artDe(p.desdeMercancia);
+  if(!a||!a.venta||a.venta.cobro!=="prestamo"||String(a.venta.prestamoId||"")!==String(p.id)){
+    alert("No encuentro la mercancía de este préstamo, así que no puedo cambiar el precio sin dejar dos números distintos.");
+    return;
+  }
+  var v=a.venta, mon=p.mon||v.mon;
+  var mk=_mesDeMercancia(v);
+  if(mk && cierreGuardadoDeMes(mk)){
+    alert("Esta venta es de un mes que ya cerraste ("+mk+").\n\nUn mes cerrado no cambia: si hay que corregirla, reabre ese mes primero.");
+    return;
+  }
+  var capV=parseFloat(p.capital!==undefined?p.capital:p.monto)||0;
+  var montoV=parseFloat(p.monto)||0;
+  if(!(capV>0)||!(montoV>0)){ alert("Este préstamo no tiene un monto que se pueda corregir."); return; }
+  var abonado=Math.round((p.abonos||[]).reduce(function(s,ab){return s+(parseFloat(ab.monto)||0);},0)*100)/100;
+  var txt=prompt("¿En cuánto se lo vendiste? ("+mon+")\n\nAhora dice "+f2(capV)+" "+mon+(abonado>0?" y ya te abonó "+f2(abonado)+" "+mon:"")+".", _comaCab(String(capV)));
+  if(txt===null) return;
+  var nuevo=_leerNumero(txt);
+  if(!(nuevo>0)){ alert("Ese monto no se entiende."); return; }
+  nuevo=Math.round(nuevo*100)/100;
+  if(Math.abs(nuevo-capV)<0.005) return;
+  var k=nuevo/capV;
+  var montoN=Math.round(montoV*k*100)/100;
+  if(montoN<abonado-0.004){
+    alert((p.desc||"El cliente")+" ya te abonó "+f2(abonado)+" "+mon+".\n\nEl préstamo no puede quedar en menos de eso. Si de verdad fue menos, quita primero el abono de más.");
+    return;
+  }
+  // Cuotas: cada una escala por el mismo factor y la última se lleva el
+  // redondeo, para que sumen exactamente el monto nuevo.
+  var cuotas=(p.cuotas||[]).map(function(c){return Object.assign({},c);});
+  var asignado=0;
+  cuotas.forEach(function(c,i){
+    if(i===cuotas.length-1) c.monto=Math.round((montoN-asignado)*100)/100;
+    else { c.monto=Math.round((parseFloat(c.monto)||0)*k*100)/100; asignado+=c.monto; }
+  });
+  var cuotaPasada=null;
+  cuotas.forEach(function(c){
+    var ab=(p.abonos||[]).reduce(function(s,x){return s+(x.cuotaN===c.n?(parseFloat(x.monto)||0):0);},0);
+    if(ab>c.monto+0.004 && !cuotaPasada) cuotaPasada={n:c.n,ab:ab,monto:c.monto};
+  });
+  if(cuotaPasada){
+    alert("La cuota "+cuotaPasada.n+" ya tiene "+f2(cuotaPasada.ab)+" "+mon+" abonados y con el precio nuevo valdría "+f2(cuotaPasada.monto)+".\n\nQuita primero el abono de más de esa cuota.");
+    return;
+  }
+  var usdtPV=parseFloat(p.usdt)||0;
+  var usdtPN=Math.round(usdtPV*k*100)/100;
+  var usdtVV=parseFloat(v.montoUsdt)||0;
+  var usdtVN=Math.round(usdtVV*k*10000)/10000;
+  var costo=_costoArticulo(a);
+  var ganV=Math.round((usdtVV-costo)*100)/100, ganN=Math.round((usdtVN-costo)*100)/100;
+  var debe=Math.max(0,Math.round((montoN-abonado)*100)/100);
+  var conInt=montoV-capV>0.004;
+  if(!confirm("Cambiar el precio de "+a.nombre+" ("+(p.desc||"")+"):\n\n"+
+      "antes "+f2(capV)+" "+mon+"  →  ahora "+f2(nuevo)+" "+mon+"\n"+
+      (conInt?"a cobrar con interés "+f2(montoV)+"  →  "+f2(montoN)+" "+mon+"\n":"")+
+      "ganancia de la venta $"+f2(ganV)+"  →  $"+f2(ganN)+"\n\n"+
+      (abonado>0?"Ya te abonó "+f2(abonado)+" "+mon+". ":"")+"Te queda debiendo "+f2(debe)+" "+mon+".\n\n"+
+      "No se mueve ninguna cuenta.\n\n¿Confirmar?")) return;
+  p.ediciones=p.ediciones||[];
+  p.ediciones.push({ts:Date.now(), antes:capV, ahora:nuevo, montoAntes:montoV, usdtAntes:usdtPV});
+  p.capital=nuevo; p.monto=montoN; p.cuotas=cuotas;
+  p.usdt=usdtPN; p.sal=usdtPN; p.saldo=usdtPN;
+  if(!p.monedaOrigen||p.monedaOrigen===mon) p.capitalOrigen=nuevo;
+  var moraQ=(typeof moraPendiente==="function")?moraPendiente(p):0;
+  if(abonado>=montoN-0.004 && moraQ<=0.009){
+    if(p.estado!=="pagado"){ p.estado="pagado"; p.fechaPago=td(); }
+    p.montoCobrado=abonado;
+  } else if(p.estado==="pagado"){
+    p.estado="activo"; delete p.fechaPago; delete p.montoCobrado;
+  }
+  v.ediciones=v.ediciones||[];
+  v.ediciones.push({ts:Date.now(), antes:capV, ahora:nuevo, usdtAntes:usdtVV});
+  v.monto=nuevo; v.montoUsdt=usdtVN;
+  logAudit("PRESTAMO_MERCANCIA_PRECIO", a.nombre+" ("+(p.desc||"")+"): "+f2(capV)+" → "+f2(nuevo)+" "+mon);
   saveData(); R();
 }
 
@@ -42255,6 +42357,8 @@ function rPrestamos(){
           "<div style='display:flex;align-items:center;gap:6px;margin-top:4px'>"+
             "<div class='bk-item-desc' style='overflow:hidden;text-overflow:ellipsis;white-space:nowrap'>"+(agrupado?"💰 Préstamo en "+monP:"👤 "+p.desc)+"</div>"+
             "<button onclick='toggleEditarClientePrest("+p.id+")' title='Editar cliente' style='flex-shrink:0;background:none;border:none;cursor:pointer;font-size:12px;opacity:.45;padding:0'>✏️</button>"+
+            // ARREGLO 271 · el precio de una mercancía prestada se corrige aquí.
+            (p.desdeMercancia?"<button onclick='editarPrecioPrestMerc("+p.id+")' title='Editar el precio de la mercancía' style='flex-shrink:0;background:none;border:1px solid var(--ln);border-radius:6px;cursor:pointer;font-size:11px;color:var(--tx2);padding:2px 7px;font-family:inherit'>📦 Editar precio</button>":"")+
           "</div>"+
           "<div style='margin-top:5px'>"+chipPr+
             (_cuPr?"<span class='bk-ref' style='margin-left:7px'>Cuota "+_cuPr.n+" · "+_cuPr.fecha+" · "+f2(_cuPr.monto)+" "+monP+"</span>":"")+
