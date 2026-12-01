@@ -105,7 +105,7 @@ const NECESARIAS = ["_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFue
                     "esRutaCalce", "esCalceDirecto",
                     "_loteYaEnApertura", "_fiatDeLote", "_deltaDeLote",
                     "f2n", "f0", "f4",
-                    "capitalRealTotal", "_fraccionInteresPrestamo", "interesDentroDeApertura",
+                    "capitalRealTotal", "_fraccionInteresPrestamo", "_pendientePrestamo", "interesDentroDeApertura",
                     "_mesesDesde", "_acumuladosMes",
                     "conciliacionCapital", "getMesKeyActual", "ajustesDesdeApertura",
                     "_tsDeUid", "_tsDeAjuste", "_deducirHoraApertura", "_isoDeDDMMAA", "_motivoDelAjuste", "_ajusteAEgreso", "_ajusteAGanExtra", "_cuentaMadre", "_lotesDeCuenta", "_completarDesdeMadre", "toggleCuentaMadre",
@@ -2558,7 +2558,7 @@ ok(!/puede deberse a tasas del momento o cobros pendientes/.test(HTML),
 // protege es lo mismo: que el desglose este y que mande a la conciliacion.
 ok(/De dónde sale/.test(HTML),
    "el informe desglosa de donde sale el capital");
-ok(/conciliación de capital/.test(HTML),
+ok(/conciliación de capital/.test(sacarFuncion("generarInformePDF")),
    "y manda a la conciliacion, que si responde si falta dinero");
 // El capital sale de una sola funcion, para que dos pantallas no cuenten
 // distinto el mismo dinero (faltaba la reserva: 2.302,34 contra 2.479,17).
@@ -2575,7 +2575,9 @@ ok(/conciliación de capital/.test(HTML),
   // se dejaba la reserva (2.302,34 contra 2.479,17).
   ok(!/totalUsdtCuentas\+totalAfuera|siCobrasTodo/.test(inf),
      "y no queda ningun capital sumado a mano en el informe");
-  ok((inf.match(/f2l\(cap\.total\)/g)||[]).length>=3,
+  // ARREGLO 273: "Tienes" de la hoja 1, el pie de "Dónde está el dinero" y el
+  // total por moneda — los tres con usd(cap.total).
+  ok((inf.match(/(?:f2l|usd)\(cap\.total\)/g)||[]).length>=3,
      "el titular, el pie de la tabla y la portada enseñan el MISMO cap.total");
 }
 
@@ -2587,7 +2589,7 @@ ok(/conciliación de capital/.test(HTML),
 // 226,89 a 221,50 sin nada que lo explique.
 ok(/Intereses de préstamos \("\+calc\.ganPrestamosCant/.test(HTML),
    "los intereses de prestamos tienen su fila en la pantalla");
-ok(/intereses de préstamos \("\+calc\.ganPrestamosCant/.test(HTML),
+ok(/\["Intereses de préstamos",\(calc\.ganPrestamosCant/.test(sacarFuncion("generarInformePDF")),
    "y tambien en el PDF, que si no el desglose no cuadra");
 ok(/Solo remesas\. Los <b>\$"\+f2\(calc\.ganPrestamos\)/.test(HTML),
    "y Operaciones avisa de que su total son solo remesas");
@@ -2611,7 +2613,7 @@ const _vivo = HTML.slice(HTML.indexOf("function calcMesCompleto"))
                   .split("\n").filter(function(l){return !/^\s*\/\//.test(l);}).join("\n");
 ok(!/Saídas|Fluxo líquido|Relatório Financeiro|todas as contas/.test(_vivo),
    "no queda portugues suelto en el cierre vivo");
-ok(/En cero y sin movimiento este mes/.test(HTML) && / más en cero, sin saldo que informar/.test(HTML),
+ok(/En cero y sin movimiento este mes/.test(HTML) && /cuenta"\+\(vacias===1\?"":"s"\)\+" en cero no sale/.test(HTML),
    "las cuentas en cero se apartan pero se siguen nombrando");
 
 // ── ARREGLO 58: un socio sin nada no llena media pantalla de ceros ──────
@@ -2625,10 +2627,16 @@ ok(/Math\.abs\(bruta\)<0\.009 && Math\.abs\(deudas\)<0\.009 && Math\.abs\(final\
    "y solo se calla si no hay ganancia, ni deuda, ni saldo, ni pagos");
 ok(/sin operaciones, sin deudas y sin pagos este mes/.test(HTML),
    "el socio dormido sale nombrado, no borrado");
-ok(/if\(calc\.socioFinalEE>0\.009\) filas\.push\(\["Pagar a "\+calc\.socioNombreEE/.test(HTML),
-   "el PDF no escribe una fila 'Pagar X \$0,00'");
-ok(/Math\.abs\(calc\.ganEEBruta\)>0\.009 \|\| Math\.abs\(calc\.deudasSocioEE\)>0\.009/.test(HTML),
+// ARREGLO 273: el apartado "qué hay que apartar" se fue; los socios dicen su
+// parte, lo pagado y lo que FALTA. Un socio sin nada no tiene fila, y lo que
+// falta resta los pagos (el informe viejo pedía apartar una parte ya pagada).
+{ const _inf273=sacarFuncion("generarInformePDF").split("\n").filter(function(l){ return !/^\s*\/\//.test(l); }).join("\n");
+ok(/Math\.abs\(s\.ganRutas\)<0\.009&&Math\.abs\(s\.monto\)<0\.009&&!pagadoA\(s\.id\)\) return;/.test(_inf273),
+   "el PDF no escribe una fila de socio en ceros");
+ok(/Math\.abs\(calc\.ganEEBruta\)>0\.009\|\|Math\.abs\(calc\.deudasSocioEE\)>0\.009/.test(_inf273),
    "y la seccion de liquidacion de socios no se dibuja si no hay nada que liquidar");
+ok(/var falta=Math\.round\(\(f\.parte-f\.pag\)\*100\)\/100;/.test(_inf273) && !/Pagar a los otros socios/.test(_inf273),
+   "lo que falta a un socio resta lo ya pagado este mes"); }
 
 // ── ARREGLO 59: la hoja del contador y el detalle del mes ───────────────
 console.log("\nArreglo 59 · el informe lleva lo que el contador necesita");
@@ -2653,13 +2661,16 @@ ok(/Hoja para el contador/.test(HTML), "el PDF lleva la hoja del contador");
 // En su sitio entra lo que si pidio: cuanto mando cada cliente.
 ok(!/Detalle del mes · todo el movimiento/.test(HTML),
    "el detalle remesa por remesa ya no va en el informe");
-ok(/Clientes · cuánto mandó cada uno/.test(HTML),
+ok(/blq\("Los clientes que más mandaron",/.test(HTML),
    "y en su sitio esta cuanto mando cada cliente");
 // Lo que de detalleMes() si sigue en el informe son los movimientos de banco:
 // las compras y ventas de USDT y los traspasos entre cuentas, que es de donde
 // sale toda la ganancia.
-ok(/dm\.usdt\.length/.test(HTML) && /dm\.traspasos\.length/.test(HTML),
-   "los movimientos de banco siguen: compras y ventas de USDT y traspasos");
+// ARREGLO 273: las compras y ventas de USDT siguen, por semana; los traspasos
+// uno por uno se fueron con el resto del desglose ("por el momento no lo
+// necesito"): 75 filas, casi todas "traspaso automático".
+ok(/dm\.usdt\.length/.test(sacarFuncion("generarInformePDF")) && !/dm\.traspasos\.map/.test(sacarFuncion("generarInformePDF")),
+   "las compras y ventas de USDT siguen, por semana, y los traspasos uno por uno no");
 ok(/_descargarInformePDF/.test(HTML) && /⬇️ Descargar PDF/.test(HTML),
    "hay boton de descargar, no solo compartir");
 
@@ -3598,7 +3609,10 @@ console.log("\nArreglo 64 · entrar con huella");
     // llamada. Lo que la guardia protege es que ninguna se calcule a mano.
     ok(/\["En las cuentas",cap\.enCuentas/.test(pdf),
        "el pie del PDF desglosa el mismo numero que el titular, campo por campo");
-    ok(/f2l\(cap\.interesPrestamos\)/.test(pdf) && !/cap\.total\+cap\.interesPrestamos/.test(pdf),
+    // ARREGLO 273: el interés pendiente se dice en la hoja de préstamos, con la
+    // misma regla que el capital (_pendientePrestamo), y no suma al total.
+    ok(/_pendientePrestamo\(p\)/.test(pdf) && /total\+=pu; interes\+=pp\.int\/r;/.test(pdf) &&
+       /No suman<\/b>/.test(pdf) && !/cap\.total\+cap\.interesPrestamos/.test(pdf),
        "y el interes pendiente se dice pero no se suma al titular");
   }
 
@@ -3751,16 +3765,16 @@ console.log("\nArreglo 64 · entrar con huella");
     // USDT, tienes tanto reserva...") y es el PRIMERO de la lista, que es lo
     // que de verdad hay que fijar: antes el informe abria con la cuenta de
     // resultados y lo que un dueño mira primero es cuanto HAY.
-    ok(/ap\("Qué tiene la empresa hoy"/.test(inf),
+    // ARREGLO 273: la hoja 1 —la portada— es "el mes en una hoja": lleva
+    // juntas cuánto tiene, cuánto ganó y cómo se llega a lo que quedó. Detrás
+    // van Tu dinero, Remesas y USDT, En qué se fue y el contador, en ese orden.
+    ok(/<h2 style='margin-top:0'>El mes en una hoja<\/h2>"\+hoja1/.test(inf) &&
+       /h3\("Dónde está el dinero"\)/.test(inf) && /h3\("Cómo se llega a lo que quedó"\)/.test(inf),
        "el informe del mes lleva el apartado del estado de la empresa");
     {
       const orden = (inf.match(/ap\("([^"]+)"/g)||[]).map(function(t){ return t.slice(4,-1); });
-      ok(orden[0]==="Qué tiene la empresa hoy",
-         "y es el PRIMERO, no la ganancia del mes", orden.slice(0,3).join(" | "));
-      ok(orden.indexOf("Cómo le fue el mes")===1,
-         "y el segundo es como le fue el mes", orden.slice(0,3).join(" | "));
-      ok(orden.indexOf("Hoja para el contador")===orden.length-1,
-         "y la hoja del contador va al final", orden.join(" | "));
+      ok(orden.join("|")==="Tu dinero|Remesas y USDT|En qué se fue|Hoja para el contador",
+         "y detrás, una hoja por tema y el contador al final", orden.join(" | "));
     }
     // Ojo: exigir solo "cap.porMoneda" no vale, porque esa cadena tambien
     // aparece en la guarda de "si no hay desglose, no pintes nada". Lo que hay
@@ -3912,9 +3926,9 @@ console.log("\nArreglo 64 · entrar con huella");
     // el total se marca "parcial" en vez de quedarse corto en silencio.
     ok(/c\.usdt\+=am\/t/.test(inf) && /c\.parcial=true/.test(inf),
        "los clientes se suman convirtiendo con getRateToUsdt, que divide");
-    ok(/algoParcial\?"<span style='color:var\(--inf-resta\)'>parcial/.test(inf),
+    ok(/\(parcial\?"parcial ":""\)\+"\$"\+f2l\(tU\)/.test(inf),
        "y si falta una tasa el total se marca parcial, no se queda corto");
-    ok(/o\.n\+"<\/td>"/.test(inf) || /text-align:center;font-weight:700'>"\+o\.n\+/.test(inf),
+    ok(/<td style='text-align:right'>"\+n\+"<\/td>/.test(inf) && /fila\(_escAud\(o\.cl\)[^)]*\),o\.n,/.test(inf),
        "y dice cuantas veces mando cada cliente");
 
     // El indice de la portada sale de la MISMA lista que se dibuja: numerarlo
@@ -3933,7 +3947,8 @@ console.log("\nArreglo 64 · entrar con huella");
     }
     // El signo va delante del simbolo: f2l de un negativo da "-73,26" y
     // anteponerle el "$" escribia "$-73,26".
-    ok(/var usd=function\(v\)\{ var n=parseFloat\(v\)\|\|0; return \(n<0\?"−\$":"\$"\)/.test(inf),
+    // ARREGLO 273: redondeado antes de mirar el signo, o −0,001 escribía "−$0,00".
+    ok(/var usd=function\(v\)\{ var n=Math\.round\(\(parseFloat\(v\)\|\|0\)\*100\)\/100; return \(n<0\?"−\$":"\$"\)/.test(inf),
        "un numero negativo se escribe −$73,26, no $-73,26");
   }
 }
@@ -5400,7 +5415,10 @@ console.log("\n— FASE 2: la cuenta madre —");
      "y uno viejo sin 'capital' tampoco: capital=monto, interes cero");
   ok(/_fraccionInteresPrestamo\(p\)/.test(sacarFuncion("gananciaPrestamosDelMes")),
      "la ganancia del mes la lee de ahi, no se la calcula aparte");
-  ok(/_fraccionInteresPrestamo\(p\)/.test(sacarFuncion("capitalRealTotal")),
+  // ARREGLO 273: el capital pasa por _pendientePrestamo, que es quien llama a
+  // la fracción; lo mismo lee el Informe Mensual.
+  ok(/_pendientePrestamo\(p\)/.test(sacarFuncion("capitalRealTotal")) &&
+     /_fraccionInteresPrestamo\(p\)/.test(sacarFuncion("_pendientePrestamo")),
      "y el capital tambien: el mismo dato no se calcula en dos sitios");
 
   // El capital: solo lo prestado. El interes se ve, pero aparte y sin sumar.
@@ -8014,8 +8032,7 @@ console.log("\n— FASE 2: la cuenta madre —");
   // 13 · Y el informe mensual la refleja — se lo pidio ella por su nombre.
   ok(/\["En mercancía",cap\.enMercancia/.test(HTML),
      "el Informe Mensual la lleva en el desglose del capital");
-  ok(/ganMercancia/.test(HTML.slice(HTML.indexOf("Ganancia bruta de todas las operaciones"),
-                                    HTML.indexOf("Ganancia bruta de todas las operaciones")+1400)),
+  ok(/fuentes\.push\(\["Mercancía vendida",String\(calc\.ganMercanciaCant\|\|0\),ganMerc,/.test(sacarFuncion("generarInformePDF")),
      "y la ganancia del mes sale dicha, no escondida dentro de la bruta");
 
   // ────────────────────────────────────────────────────────────────────────
@@ -15256,6 +15273,54 @@ console.log("\nARREGLO 256 · La imagen del día sale de los mismos números que
   ok(/windowWidth:W/.test(im) && /12000000/.test(im), "html2canvas recibe el ancho del marco y la escala se mide contra el presupuesto");
   ok(!/navigator\.share/.test(im), "se descarga, no se comparte (Android rechaza share tras una espera)");
   ok((im.match(/fin\(\)/g)||[]).length>=2, "el contenedor y el botón se reponen salga bien o falle");
+}
+
+// ── ARREGLO 273 · El Informe Mensual en una hoja por tema ─────────────────
+console.log("\nARREGLO 273 · El informe mensual: hoja 1 que suma, préstamos a capital, sin duplicados");
+{
+  const inf=sinComentarios(sacarFuncion("generarInformePDF"));
+  // Préstamos: una puerta para capital e interés, y el informe la usa.
+  const pp=new Function("_fraccionInteresPrestamo", sacarFuncion("_pendientePrestamo")+"\nreturn _pendientePrestamo;")
+    (function(p){ var m=+p.monto, c=+p.capital; return m>c?(m-c)/m:0; })
+    ({monto:120,capital:100,abonos:[{monto:60}]});
+  ok(Math.abs(pp.pend-60)<1e-9 && Math.abs(pp.cap-50)<1e-9 && Math.abs(pp.int-10)<1e-9, "lo que falta se parte en capital e interés", JSON.stringify(pp));
+  ok(/var pu=r\?pp\.cap\/r:null;/.test(inf), "la tabla de préstamos suma el CAPITAL, no capital + interés (ARREGLO 71)");
+  // Hoja 1: las fuentes suman la bruta por construcción.
+  ok(/var ganRem=Math\.round\(\(\(calc\.ganBrutaTotal\|\|0\)-ganMerc-ganPres\)\*100\)\/100;/.test(inf),
+     "las remesas son la bruta menos lo que se nombra aparte: la tabla suma su total");
+  ok(/fTot\("Total ganado",usd\(calc\.ganBrutaTotal\)/.test(inf) && /\["Ganaste",usd\(calc\.ganBrutaTotal\)/.test(inf),
+     "el total de las fuentes y el 'Ganaste' son el mismo número");
+  ok(/"<div id='infPortada'>"\+portada\+"<\/div>"/.test(inf) && /El mes en una hoja<\/h2>"\+hoja1/.test(inf),
+     "el resumen va en la portada, que es la hoja 1");
+  ok(!/Inventario de USDT disponible/.test(inf), "el inventario de USDT no se lista entre las cuentas (es el mismo dinero)");
+  ok(!/Resultado del mes/.test(inf), "la hoja del contador no resta todos los egresos a la ganancia en reales");
+  ok(/var f2l=function\(n\)\{return f2\(/.test(inf), "los números del informe llevan punto de miles");
+  ok(/var TOP=10, top=lista\.slice\(0,TOP\), resto=lista\.slice\(TOP\);/.test(inf) && /otros "\+resto\.length/.test(inf),
+     "los 10 clientes que más mandaron y una fila con el resto");
+  ok(/var sem=function\(x\)/.test(inf) && !/dm\.usdt\.map\(/.test(inf), "compras y ventas de USDT por semana, no una por una");
+  ok(/blq\("Socios",/.test(inf) && /<div class='inf-blq' style='display:grid/.test(inf) && /blq\("Gasto por gasto",/.test(inf),
+     "cada subtítulo viaja en un bloque con su tabla");
+  ok(/table\.inf-cmp td\{padding:4px 8px\}/.test(HTML.slice(HTML.indexOf("function generarInformePDF"))) ,
+     "las tablas compactas tienen su estilo en la hoja (viaja con el clon)");
+  // detalleMes y resumenContador: un lote, una vez; la mercancía no es egreso.
+  const mesDe=(d)=>{ const p=String(d).split("/"); return "20"+p[2]+"-"+p[1]; };
+  const Sx={brl:[{d:"05/11/26",orig:"BRL",dest:"VES",am:100,cant:18000,pr:2,tc:5.5,cuentaBanco:"pb",cuentaDest:"bv"}],vzla:[],eeuu:[],
+    inventarioUsdt:[{id:7,tipo:"venta",moneda:"VES",fechaIso:"2026-11-05",usdt:10,bs:10000,cuentaId:"bj"},{id:8,tipo:"compra",moneda:"BRL",fechaIso:"2026-11-06",usdt:20,montOrigen:110,cuentaOrigenId:"pb"}],
+    inventarioUsdt_cerrado:[{id:7,tipo:"venta",moneda:"VES",fechaIso:"2026-11-05",usdt:10,bs:10000,cuentaId:"bj"},{id:8,tipo:"compra",moneda:"BRL",fechaIso:"2026-11-06",usdt:20,montOrigen:110,cuentaOrigenId:"pb"}],
+    egresos:[{d:"07/11/26",pagada:true,tipo:"empresa",cat:"FIJOS",mot:"LUZ",monto:50,mon:"BRL",usdt:9,cuentaId:"pb"},
+             {d:"08/11/26",pagada:true,tipo:"empresa",cat:"Mercancía",mot:"LOTE",monto:80,mon:"BRL",usdt:14,cuentaId:"pb",fromArticulo:"a1"}],
+    egresos_personales:[],traspasos:[],prestamos:[],pagosSocios:[],
+    cuentas:[{id:"pb",nombre:"PAGBANK",moneda:"BRL"},{id:"bv",nombre:"BDV",moneda:"VES"},{id:"bj",nombre:"BJ",moneda:"USDT"}]};
+  const D=new Function("S","_mesDeFecha","_isoDeLote","_fechaLoteLegible","_tasaEfectivaLote","_loteDeTraspaso","_isoDeDDMMAA","getMesKeyActual","getMesLabel",
+    sacarFuncion("detalleMes")+"\n"+sacarFuncion("resumenContador")+"\nreturn {detalleMes,resumenContador};")
+    (Sx,mesDe,(l)=>l.fechaIso,(f)=>f,(l)=>l.bs?l.bs/l.usdt:l.montOrigen/l.usdt,()=>false,(d)=>{const p=String(d).split("/");return "20"+p[2]+"-"+p[1]+"-"+p[0];},()=>"2026-11",(m,a)=>m+"/"+a);
+  const dm=D.detalleMes("2026-11");
+  ok(dm.usdt.length===2 && dm.usdt.every(x=>x.iso), "un lote en las dos listas sale UNA vez, con su fecha completa", dm.usdt.length);
+  const rc=D.resumenContador("2026-11");
+  ok(rc.egresosReales.length===1 && rc.egresosRealesTotal===50, "la mercancía no entra en los egresos del contador (ARREGLO 150)", rc.egresosRealesTotal);
+  const sal={}; rc.salidas.forEach(x=>sal[x.concepto]=x.monto);
+  ok(sal["Parcelas de mercancía"]===80 && sal["Egresos de la empresa"]===50 && sal["Compra de USDT"]===110,
+     "la mercancía sale con su nombre en las salidas y la compra de USDT no se cuenta dos veces", JSON.stringify(sal));
 }
 
 // ── ARREGLO 272 · La foto del mes de egresos de la empresa ────────────────

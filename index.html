@@ -2521,6 +2521,17 @@ function _mesKeyISO(dstr){ // "yyyy-mm-dd" -> "yyyy-mm"
 // que tienen que sumar el total: el interes que ya se cobro (ganancia del mes)
 // y el que todavia no (que no es capital). Si cada una se lo calculara por su
 // cuenta, lo ganado y lo pendiente dejarian de dar el interes pactado.
+// ARREGLO 273: lo que falta de un préstamo, partido en capital e interés, en
+// UN sitio. Lo leen capitalRealTotal() y el Informe Mensual: el informe tenía
+// su propia cuenta, sumaba el interés como si fuera capital, y la hoja de
+// préstamos decía $463,74 con la portada diciendo $437,77 (ARREGLO 71).
+function _pendientePrestamo(p){
+  var abon=(p.abonos||[]).reduce(function(a,ab){return a+(parseFloat(ab.monto)||0);},0);
+  var pend=Math.max(0,(parseFloat(p.monto||p.sal)||0)-abon-(parseFloat(p.ent)||0));
+  var fr=_fraccionInteresPrestamo(p);
+  var i=pend*fr;
+  return {pend:pend, int:i, cap:pend-i};
+}
 function _fraccionInteresPrestamo(p){
   var montoTotal=parseFloat(p&&p.monto)||0;
   if(montoTotal<=0) return 0;
@@ -3771,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261130_v355";
+var APP_VERSION = "20261130_v356";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -6165,11 +6176,9 @@ function capitalRealTotal(){
   var enPrestamos=0, interesPrestamos=0;
   (S.prestamos||[]).forEach(function(p){
     if(p.estado==="pagado"||p.estado==="saldado") return;
-    var abon=(p.abonos||[]).reduce(function(a,ab){return a+(parseFloat(ab.monto)||0);},0);
-    var pend=Math.max(0,(parseFloat(p.monto||p.sal)||0)-abon-(parseFloat(p.ent)||0));
-    if(pend<=0) return;
-    var fr=_fraccionInteresPrestamo(p);
-    var pendInt=pend*fr, pendCap=pend-pendInt;
+    var pp=_pendientePrestamo(p);
+    if(pp.pend<=0) return;
+    var pendInt=pp.int, pendCap=pp.cap;
     var mon=p.mon||"USDT";
     var mp=_mon(mon); mp.enPrestamos+=pendCap; mp.interesPrestamos+=pendInt;
     if(mon==="USDT"||mon==="USD"){ enPrestamos+=pendCap; interesPrestamos+=pendInt; mp.usdt+=pendCap; return; }
@@ -29763,7 +29772,10 @@ function generarInformePDF(mesKey){
   todasOps.forEach(function(r){var k=r.rt||"Sin ruta";if(!porRuta[k])porRuta[k]={ops:0,gan:0,vol:0,mon:r.orig||"",_isEE:!!r._isEE};porRuta[k].ops++;porRuta[k].gan+=parseFloat(r.pr)||0;porRuta[k].vol+=parseFloat(r.am)||0;});
   // Pagos a socios del mes
   var pagosMes=(S.pagosSocios||[]).filter(function(p){return (p.mesKeyPara||p.mesKey)===mesKey;});
-  var f2l=function(n){return (Math.round(n*100)/100).toFixed(2).replace(".",",");};
+  // ARREGLO 273: con punto de miles, como el resto de la app. El informe
+  // escribía "$2036,16" y "293246,85": un número largo sin separador se lee mal
+  // justo en el papel que más se lee.
+  var f2l=function(n){return f2(Math.round((parseFloat(n)||0)*100)/100);};
   var row=function(l,v,color,signed){var num=parseFloat(v)||0;var disp=signed?num:Math.abs(num);var col=(color||"var(--inf-tinta)");return "<tr><td style='padding:5px 8px;font-size:12px'>"+l+"</td><td style='padding:5px 8px;font-size:12px;text-align:right;font-weight:700;color:"+col+"'>"+(signed&&num<0?"−":"")+"$"+f2l(Math.abs(disp))+" USDT</td></tr>";};
 
   // ── LA HOJA DEL INFORME (ARREGLO 79) ───────────────────────────────────
@@ -29819,6 +29831,9 @@ function generarInformePDF(mesKey){
   ".inf-doc .num{font-variant-numeric:tabular-nums}"+
   ".inf-doc table{width:100%;border-collapse:collapse}"+
   ".inf-doc td,.inf-doc th{padding:7px 9px;font-size:11px}"+
+  // ARREGLO 273: las tablas de los apartados van más juntas. Con 7 px arriba y
+  // abajo, la lista de egresos de un mes partía su hoja en dos.
+  ".inf-doc table.inf-cmp td{padding:4px 8px}"+
   ".inf-doc td{color:var(--inf-tinta);border-bottom:1px solid var(--inf-linea) !important}"+
   ".inf-doc th{background:var(--inf-cabecera) !important;color:var(--inf-tinta) !important;font-weight:700;text-transform:uppercase;font-size:10px;letter-spacing:.08em;border-top:1px solid var(--inf-lineaFuerte) !important;border-bottom:1px solid var(--inf-lineaFuerte) !important;position:static !important}"+
   ".inf-doc .chip{display:inline-block;padding:2px 8px;border:1px solid var(--inf-linea);border-radius:3px;font-size:10px;font-weight:700}"+
@@ -29911,48 +29926,46 @@ function generarInformePDF(mesKey){
   "</div>"+
   "</div>"+
   "<div class='cuerpo'>"+
-  // ── EL CUERPO DEL INFORME, APARTADO POR APARTADO (ARREGLO 90) ──────
+  // ── EL CUERPO DEL INFORME (ARREGLO 273) ────────────────────────────────
   //
-  // Sus palabras: "quiero que el informe no se corte cuando pase de una
-  // pagina a otra. No es que todo este en una sola pagina. Es que cuando pase
-  // una hoja y venga la otra informacion, tenga su titulo alli, cada hoja
-  // tenga su titulo, a que corresponde cada hoja y que la informacion sea
-  // completa de ese titulo. Porque asi es muy tedioso, demasiada informacion
-  // en una sola hoja, brinca para un lado, brinca para otro, se corta y ya me
-  // han devuelto ese reporte muchas veces".
+  // Sus palabras del 30/11, con el PDF de noviembre delante: "sigue sin
+  // gustarme hasta ni yo que soy la creadora de mi app me gusta ni lo entiendo
+  // como lo ve". Eran 21 hojas, y 12 de ellas listas crudas: 77 compras y
+  // ventas de USDT, 75 traspasos y 76 clientes. Lo lee ella y Julio, y el
+  // desglose operación por operación "por el momento no lo necesito".
   //
-  // Antes el documento era una tira continua de secciones y el PDF la cortaba
-  // cada 1.112 px, donde cayera: una hoja podia empezar a mitad de una tabla
-  // sin decir de que era. Ahora cada apartado EMPIEZA ARRIBA DE UNA HOJA y, si
-  // no cabe, la hoja siguiente repite su titulo con "(continua)" y la cabecera
-  // de columnas. Lo hace _paginarInforme() midiendo el documento ya dibujado;
-  // aqui solo se marca cada apartado con class='inf-sec'.
+  // Ahora son 5 hojas, como la maqueta que eligió:
+  //   1 · el mes en una hoja (la portada): tienes, ganaste, gastaste, quedó,
+  //       de dónde salió la ganancia, cómo se llega a lo que quedó y dónde
+  //       está el dinero.
+  //   2 · tu dinero: por moneda, cada cuenta, quién debe de remesas y de
+  //       préstamos.
+  //   3 · remesas y USDT: ruta por ruta, compras y ventas POR SEMANA, y los
+  //       10 clientes que más mandaron con una fila para el resto.
+  //   4 · en qué se fue: egresos, socios, sueldo y lo personal.
+  //   5 · la hoja del contador.
   //
-  // Y se fue el detalle remesa por remesa. Sus palabras: "no me importa mucho
-  // que me deje un informe de todas las remesas que salieron, solamente por
-  // donde salieron, cuanto salio por cada ruta... si yo quiero saber cuantas
-  // operaciones, con los detalles de cada operacion, yo diria que eso no es
-  // tan relevante". En su sitio entra lo que si pidio: cuanto mando cada
-  // cliente y cuantas veces.
+  // Lo que se reparte en hojas sigue siendo _paginarInforme() (ARREGLO 90):
+  // cada apartado arranca arriba de una hoja y, si no cabe, repite su título.
+  // La portada no es un apartado: es la hoja 1, sola, y por eso el resumen
+  // va DENTRO de ella. Tiene filas acotadas (fuentes, cascada, cinco piezas
+  // de capital), así que cabe siempre; hay guardia que lo mide.
   (function(){
     var cap=(typeof capitalRealTotal==="function")?capitalRealTotal():null;
     var dm=detalleMes(mesKey);
 
-    // Los apartados se juntan en una lista en vez de concatenarse: asi el
-    // indice de la portada sale de la MISMA lista que se dibuja. Numerarlos a
-    // mano se descuadraba en cuanto un apartado se callaba por estar vacio
-    // (un socio sin nada este mes, ARREGLO 58).
     var apartados=[];
     var ap=function(t,c){ if(c) apartados.push({t:t,h:c}); };
 
-    var tab=function(cab,filas,pie){
+    var tab=function(cab,filas,pie,cmp){
       if(!filas) return "";
-      return "<div class='tabla-scroll'><table>"+cab+filas+(pie||"")+"</table></div>";
+      return "<div class='tabla-scroll'><table"+(cmp===false?"":" class='inf-cmp'")+">"+cab+filas+(pie||"")+"</table></div>";
     };
-    var h3=function(t){ return "<h3 style='font-size:11px;font-weight:800;color:var(--inf-azul);margin:18px 0 8px'>"+t+"</h3>"; };
-    // El parrafo "que significa" sale de su tarjeta de Balance de Cuentas, que
-    // es la que dijo que si entendia. Un numero grande sin una linea que diga
-    // que es obliga a preguntar, y este papel se lee sin nadie al lado.
+    // Un subtítulo y su tabla van en UN bloque: _paginarInforme() mueve de hoja
+    // lo que no cabe, y suelto el título se quedaba al pie de una hoja con su
+    // tabla en la siguiente (medido: "Te deben de préstamos" y "Socios").
+    var blq=function(t,html){ return html?"<div class='inf-blq'>"+h3(t)+html+"</div>":""; };
+    var h3=function(t){ return "<h3 style='font-size:12px;font-weight:800;color:var(--inf-azul);margin:18px 0 8px'>"+t+"</h3>"; };
     var nota=function(t){ return "<div style='margin-top:10px;padding:9px 12px;background:var(--inf-suave);border:1px solid var(--inf-linea);border-radius:8px;font-size:10.5px;color:var(--inf-tinta2);line-height:1.5'>"+t+"</div>"; };
     var granNum=function(rot,val,pie){
       return "<div style='border:1.5px solid var(--inf-azul);border-radius:12px;padding:14px 16px;margin-bottom:12px'>"+
@@ -29961,441 +29974,333 @@ function generarInformePDF(mesKey){
         (pie?"<div style='font-size:10.5px;color:var(--inf-tinta2);margin-top:4px'>"+pie+"</div>":"")+
       "</div>";
     };
-    // El signo va DELANTE del simbolo. f2l de un negativo devuelve "-73,26" y
-    // anteponerle el "$" escribia "$-73,26", que se lee como un precio raro en
-    // vez de como una perdida.
-    var usd=function(v){ var n=parseFloat(v)||0; return (n<0?"−$":"$")+f2l(Math.abs(n)); };
+    // El signo va DELANTE del simbolo: "$-73,26" se lee como un precio raro.
+    var usd=function(v){ var n=Math.round((parseFloat(v)||0)*100)/100; return (n<0?"−$":"$")+f2l(Math.abs(n)); };
+    // Lo que ella escribe: R$ y Bs, no BRL y VES (ARREGLO 92).
+    var nat=function(v,m){ return m==="USDT"?f2l(v)+" USDT":_simMon(m)+" "+f2l(v); };
+    var sub=function(t){ return "<div style='font-size:10px;color:var(--inf-tinta2);font-weight:400'>"+t+"</div>"; };
+    var fTot=function(etq,val,cols){ return "<tr style='background:var(--inf-suave)'><td colspan='"+(cols||1)+"' style='font-weight:800'>"+etq+"</td><td style='text-align:right;font-weight:900;color:var(--inf-azul)'>"+val+"</td></tr>"; };
     var sinTasaTxt=(cap&&cap.sinTasa&&cap.sinTasa.length)?cap.sinTasa.filter(_unicos).join(", "):"";
+    var netoEmpresa=Math.round(((calc.utilidadEmpresa||0)-(calc.sueldo||0))*100)/100;
 
-    // ── 1 · QUE TIENE LA EMPRESA ──────────────────────────────────────
-    // Va primero (ARREGLO 87) y ahora ademas sola en su hoja. Sus palabras:
-    // "ese resumen que tiene balance de cuenta, me gustaria que comenzara el
-    // reporte asi. Tienes tanto un USDT, tienes tanto reserva, tienes tanto
-    // por cobrar en prestamo, tienes tanto por remesas por cobrar, tu saldo es
-    // tanto. Y despues el desglose de toda la informacion".
-    //
-    // Los numeros salen de capitalRealTotal(), el mismo sitio que ya responde
-    // esa pregunta en la conciliacion. No se recalcula nada aqui: dos
-    // respuestas al mismo numero es lo que ya hizo que dejara de fiarse de las
-    // dos (34,27 arriba y 34,28 abajo).
-    ap("Qué tiene la empresa hoy", cap?(
-      granNum("Capital total de la empresa","$"+f2l(cap.total)+" USDT",
-        "Es todo su dinero: lo que está en las cuentas, lo apartado en reserva, lo que le deben por remesas, lo que tiene prestado y la mercancía que tiene para vender.")+
-      tab("<tr><th>De dónde sale</th><th style='text-align:right'>Cuánto</th></tr>",
-        [["En las cuentas",cap.enCuentas,"Lo que hay ahora mismo en los bancos y en Binance"],
-         ["Apartado en reserva",cap.enReserva,"Cuentas marcadas como reserva: no se usan para operar"],
-         ["Por cobrar de remesas",cap.porCobrar,"Remesas ya entregadas que el cliente todavía no pagó"],
-         ["Prestado",cap.enPrestamos,"Capital de préstamos que todavía no le han devuelto"],
-         // ARREGLO 143 · sus palabras del 15/10: "en el informe mensual debe
-         // reflejar eso que está invertido ahí; recuerda, eso es de la
-         // empresa, no personal". Va aqui y no en una suma aparte, porque
-         // esta tabla tiene que sumar el total de arriba.
-         ["En mercancía",cap.enMercancia||0,"Cosas compradas para revender, a lo que le costaron"]]
-          .filter(function(x){return Math.abs(x[1])>0.009;})
-          .map(function(x){
-            return "<tr><td style='font-size:12px'><b>"+x[0]+"</b><div style='font-size:10px;color:var(--inf-tinta2);font-weight:400'>"+x[2]+"</div></td>"+
-              "<td style='text-align:right;font-size:13px;font-weight:700;color:var(--inf-azul)'>$"+f2l(x[1])+"</td></tr>";
-          }).join(""),
-        "<tr style='background:var(--inf-suave)'><td style='font-size:12px;font-weight:800'>SU SALDO TOTAL</td>"+
-        "<td style='text-align:right;font-size:15px;font-weight:900;color:var(--inf-azul)'>$"+f2l(cap.total)+" USDT</td></tr>")+
-      // El desglose por moneda: sin esto no habia forma de ver cuanto tiene en
-      // bolivares sin ir sumando a mano, porque todo salia convertido a USDT.
-      // Las monedas van ordenadas por lo que pesan: la primera fila es donde
-      // de verdad esta su dinero, no la que entro antes.
-      h3("Y en qué moneda está cada parte")+
-      tab("<tr><th>Moneda</th><th style='text-align:right'>En cuentas</th><th style='text-align:right'>Reserva</th><th style='text-align:right'>Por cobrar</th><th style='text-align:right'>Prestado</th><th style='text-align:right'>Equivale a</th></tr>",
-        cap.porMoneda.map(function(m){
-          var c=function(v){ return Math.abs(v)<0.009?"<td style='text-align:right;color:var(--inf-tinta2)'>—</td>":"<td style='text-align:right'>"+f2l(v)+"</td>"; };
-          return "<tr><td style='font-weight:700'>"+m.moneda+"</td>"+
-            c(m.enCuentas)+c(m.enReserva)+c(m.porCobrar)+c(m.enPrestamos)+
-            "<td style='text-align:right;font-weight:700;color:var(--inf-azul)'>"+
-              (m.sinTasa?"<span style='color:var(--inf-resta)'>Sin tasa</span>":"$"+f2l(m.usdt)+" USDT")+
-            "</td></tr>";
+    // ── HOJA 1 · EL MES EN UNA HOJA ─────────────────────────────────────
+    // De dónde salió la ganancia: las tres partes suman la bruta por
+    // construcción. Las remesas son la bruta MENOS lo que se nombra aparte, en
+    // vez de una suma propia: con dos cuentas para lo mismo, un mes cerrado con
+    // su bruta congelada dejaría la tabla sin cuadrar con su total.
+    var ganMerc=Math.round((calc.ganMercancia||0)*100)/100;
+    var ganPres=Math.round((calc.ganPrestamos||0)*100)/100;
+    var ganRem=Math.round(((calc.ganBrutaTotal||0)-ganMerc-ganPres)*100)/100;
+    var fuentes=[["Remesas",String(calc.ops),ganRem,"compra y venta de USDT"]];
+    if(ganMerc>0.009||(calc.ganMercanciaCant||0)>0)
+      fuentes.push(["Mercancía vendida",String(calc.ganMercanciaCant||0),ganMerc,"vendiste $"+f2l(calc.ganMercanciaVenta||0)+" de algo que costó $"+f2l(calc.ganMercanciaCosto||0)]);
+    if(ganPres>0.009)
+      fuentes.push(["Intereses de préstamos",(calc.ganPrestamosCant||0)+" abono"+(calc.ganPrestamosCant===1?"":"s"),ganPres,
+        calc.ganRecargosCobro>0?"incluye $"+f2l(calc.ganRecargosCobro)+" de recargos":"se apartan: no entran en la utilidad"]);
+    // La línea "para mirar": cuánto se llevaron los egresos y cuál pesa más.
+    var catEmp={};
+    var egOpPag=_egOperativos(egEmpM).filter(function(e){return e.pagada;});
+    egOpPag.forEach(function(e){ var c=e.cat||"OTROS"; catEmp[c]=(catEmp[c]||0)+(parseFloat(e.usdt)||0); });
+    var catOrden=Object.keys(catEmp).sort(function(a,b){return catEmp[b]-catEmp[a];});
+    var pctBruta=calc.ganBrutaTotal>0?Math.round(calc.egEmpPag/calc.ganBrutaTotal*100):0;
+    var fila2=function(l,v,col,pie){
+      return "<tr><td style='font-size:12px'>"+l+(pie?" <span style='font-size:10.5px;color:var(--inf-tinta2)'>· "+pie+"</span>":"")+"</td>"+
+        "<td style='text-align:right;font-size:12.5px;font-weight:700;color:"+(col||"var(--inf-tinta)")+"'>"+v+"</td></tr>";
+    };
+    var resta=function(v){ return "−$"+f2l(Math.abs(parseFloat(v)||0)); };
+    var hoja1=
+      "<div style='display:grid;grid-template-columns:repeat(4,1fr);gap:9px;margin-bottom:6px'>"+
+        [["Tienes",cap?usd(cap.total):"—","todo: cuentas, deudas a favor, mercancía","var(--inf-azul)"],
+         ["Ganaste",usd(calc.ganBrutaTotal),"antes de gastos","var(--inf-azul)"],
+         ["Gastaste",usd(calc.egEmpPag),"egresos de la empresa","var(--inf-resta)"],
+         ["Quedó",usd(netoEmpresa),"limpio, ya con tu sueldo",netoEmpresa<0?"var(--inf-resta)":"var(--inf-azul)"]].map(function(k){
+          return "<div style='border:1.5px solid var(--inf-azul);border-radius:10px;padding:10px 11px'>"+
+            "<div style='font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--inf-tinta2)'>"+k[0]+"</div>"+
+            "<div style='font-size:20px;font-weight:900;color:"+k[3]+";margin-top:3px'>"+k[1]+"</div>"+
+            "<div style='font-size:10px;color:var(--inf-tinta2);margin-top:2px'>"+k[2]+"</div></div>";
+        }).join("")+
+      "</div>"+
+      h3("De dónde salió la ganancia")+
+      tab("<tr><th>Fuente</th><th style='text-align:right'>Operaciones</th><th style='text-align:right'>Ganancia</th></tr>",
+        fuentes.map(function(f){
+          return "<tr><td style='font-size:12px'>"+f[0]+" <span style='font-size:10.5px;color:var(--inf-tinta2)'>· "+f[3]+"</span></td>"+
+            "<td style='text-align:right'>"+f[1]+"</td><td style='text-align:right;font-weight:700'>"+usd(f[2])+"</td></tr>";
         }).join(""),
-        "<tr style='background:var(--inf-suave)'><td colspan='5' style='font-weight:800;font-size:12px'>SUMA DE TODAS LAS MONEDAS</td>"+
-        "<td style='text-align:right;font-weight:900;font-size:13px;color:var(--inf-azul)'>$"+f2l(cap.total)+" USDT</td></tr>")+
-      // El interes pendiente se dice pero NO suma (ARREGLO 71). Esconderlo
-      // seria peor —es dinero que le van a dar— y sumarlo seria inventarse
-      // capital que todavia no existe.
-      (cap.interesPrestamos>0.009?nota("Además hay <b>$"+f2l(cap.interesPrestamos)+" USDT</b> de intereses de préstamos pactados que todavía no se han cobrado. <b>No están sumados arriba</b>: no son de la empresa hasta que el cliente pague."):"")+
-      (sinTasaTxt?"<div style='margin-top:10px;font-size:10.5px;color:var(--inf-resta)'><b>Falta la tasa de "+sinTasaTxt+"</b>, así que ese dinero no entra en el total. El total está <b>incompleto</b>, no corregido.</div>":"")+
-      nota("Para comprobar si falta dinero no se usa este apartado, se usa la <b>conciliación de capital</b> (Balance de Cuentas en la app): compara contra la apertura y desglosa la diferencia línea por línea.")
+        fTot("Total ganado",usd(calc.ganBrutaTotal),2),false)+
+      h3("Cómo se llega a lo que quedó")+
+      tab("",
+        fila2("Total ganado",usd(calc.ganBrutaTotal))+
+        (ganPres>0.009?fila2("− Intereses de préstamos",resta(ganPres),"var(--inf-resta)","se apartan: no entran en la utilidad"):"")+
+        (calc.ganExtraEmp>0?fila2("+ Ganancias extra de la empresa",usd(calc.ganExtraEmp)):"")+
+        (calc.gasEEUU>0?fila2("− Gastos de EE.UU. compartidos",resta(Math.round(calc.gasEEUU*(1-calc.socioPorcentajeEE/100)*100)/100),"var(--inf-resta)","su "+(100-calc.socioPorcentajeEE)+"% de $"+f2l(calc.gasEEUU)):"")+
+        (calc.socioParte>0?fila2("− Parte de "+_escAud(calc.socioNombreEE),resta(calc.socioParte),"var(--inf-resta)",calc.socioPorcentajeEE+"% de sus rutas"):"")+
+        (calc.comisionesSocios||[]).filter(function(s){return Math.abs(s.monto)>0.009;}).map(function(s){
+          return fila2("− Parte de "+_escAud(s.nombre),resta(s.monto),"var(--inf-resta)",s.pct+"% de sus rutas");
+        }).join("")+
+        fila2("− Egresos de la empresa",resta(calc.egEmpPag),"var(--inf-resta)")+
+        "<tr style='background:var(--inf-suave)'><td style='font-size:12px;font-weight:800'>= Utilidad de la empresa</td><td style='text-align:right;font-weight:900'>"+usd(calc.utilidadEmpresa)+"</td></tr>"+
+        (calc.sueldo>0?fila2("− Tu sueldo ("+calc.pctSueldo+"% de la utilidad)",resta(calc.sueldo),"var(--inf-resta)"):"")+
+        "<tr style='background:var(--inf-suave)'><td style='font-size:13px;font-weight:900'>= Quedó en la empresa</td>"+
+        "<td style='text-align:right;font-size:14px;font-weight:900;color:"+(netoEmpresa<0?"var(--inf-resta)":"var(--inf-azul)")+"'>"+usd(netoEmpresa)+"</td></tr>","",false)+
+      (cap?
+        h3("Dónde está el dinero")+
+        tab("",
+          // Las mismas piezas que suma capitalRealTotal(): esta tabla tiene que
+          // dar el "Tienes" de arriba.
+          [["En las cuentas",cap.enCuentas,"bancos, Binance y efectivo"],
+           ["Apartado en reserva",cap.enReserva,"no se usa para operar"],
+           ["Prestado",cap.enPrestamos,"capital que falta por devolver"],
+           ["Por cobrar de remesas",cap.porCobrar,"ya entregadas, sin cobrar"],
+           ["En mercancía",cap.enMercancia||0,"a lo que costó"]]
+            .filter(function(x){return Math.abs(x[1])>0.009;})
+            .map(function(x){ return fila2(x[0],usd(x[1]),null,x[2]); }).join(""),
+          fTot("Tienes",usd(cap.total)+(sinTasaTxt?" · <span style='color:var(--inf-resta)'>incompleto: falta la tasa de "+sinTasaTxt+"</span>":"")),false)
+        :"")+
+      (calc.egEmpPag>0.009?
+        "<div style='margin-top:12px;padding:9px 12px;border-left:4px solid var(--inf-resta);background:var(--inf-suave);font-size:11.5px'>"+
+          "<b>Para mirar:</b> los egresos se llevaron el <b>"+pctBruta+"%</b> de lo ganado."+
+          (catOrden.length?" El que más pesa es <b>"+_escAud(catOrden[0])+"</b>: $"+f2l(catEmp[catOrden[0]])+" ("+(calc.egEmpPag>0?Math.round(catEmp[catOrden[0]]/calc.egEmpPag*100):0)+"% de los egresos).":"")+
+        "</div>":"");
+
+    // ── HOJA 2 · TU DINERO ──────────────────────────────────────────────
+    ap("Tu dinero", cap?(
+      blq("En qué moneda está",
+      tab("<tr><th>Moneda</th><th style='text-align:right'>En cuentas</th><th style='text-align:right'>Reserva</th><th style='text-align:right'>Por cobrar</th><th style='text-align:right'>Prestado</th><th style='text-align:right'>Vale</th></tr>",
+        cap.porMoneda.map(function(m){
+          var c=function(v){ return Math.abs(v)<0.009?"<td style='text-align:right;color:var(--inf-tinta2)'>–</td>":"<td style='text-align:right'>"+nat(v,m.moneda)+"</td>"; };
+          return "<tr><td style='font-weight:700'>"+m.moneda+"</td>"+c(m.enCuentas)+c(m.enReserva)+c(m.porCobrar)+c(m.enPrestamos)+
+            "<td style='text-align:right;font-weight:700;color:var(--inf-azul)'>"+(m.sinTasa?"<span style='color:var(--inf-resta)'>Sin tasa</span>":"$"+f2l(m.usdt))+"</td></tr>";
+        }).join(""),
+        fTot("Con la mercancía · total",usd(cap.total),5)))+
+      // Este apartado dice CUÁNTO hay; si falta dinero lo responde otra cosa.
+      nota("¿Falta o sobra dinero? Eso no se ve aquí: lo responde la <b>conciliación de capital</b> (Balance de Cuentas en la app), que compara contra la apertura.")+
+
+      // ARREGLO 273: aquí iba también "Inventario de USDT disponible", que es el
+      // MISMO dinero de las cuentas en USDT. Puesto en la tabla parecía sumado
+      // dos veces sin estarlo. Se fue.
+      (function(){
+        var conSaldo=cuentasParaInforme.filter(function(c){return Math.abs(parseFloat(c.saldo)||0)>0.009;}).map(function(c){
+          var s=parseFloat(c.saldo)||0, rate=getRateToUsdt(c.moneda);
+          return {c:c,s:s,u:c.moneda==="USDT"?s:(rate?s/rate:null)};
+        }).sort(function(a,b){ return (b.u||0)-(a.u||0); });
+        var vacias=cuentasParaInforme.length-conSaldo.length;
+        return blq("Saldo de cada cuenta al "+fechaSaldosInforme+(_esCierrePasado?" (cierre de "+mesLabel+")":""),tab("<tr><th>Cuenta</th><th style='text-align:right'>Saldo</th><th style='text-align:right'>Vale</th></tr>",
+          conSaldo.map(function(x){
+            return "<tr><td style='font-weight:600'>"+_escAud(x.c.nombre)+"</td><td style='text-align:right'>"+nat(x.s,x.c.moneda)+"</td>"+
+              "<td style='text-align:right;color:var(--inf-azul)'>"+(x.u!==null?"$"+f2l(x.u):"<span style='color:var(--inf-resta)'>Sin tasa</span>")+"</td></tr>";
+          }).join(""),
+          fTot("En las cuentas"+(vacias?" <span style='font-weight:400;font-size:10px'>· "+vacias+" cuenta"+(vacias===1?"":"s")+" en cero no sale"+(vacias===1?"":"n")+"</span>":""),"$"+f2l(totalUsdtCuentas),2)));
+      })()+
+      "<div class='inf-blq' style='display:grid;grid-template-columns:1fr 1fr;gap:14px'>"+
+      // Te deben de remesas, agrupado por cliente: la misma persona con tres
+      // remesas pendientes es una deuda, no tres filas.
+      (function(){
+        if(!cobrarPend.length) return "<div>"+h3("Te deben de remesas")+"<div style='font-size:12px;color:var(--inf-tinta2)'>Nada por cobrar.</div></div>";
+        var porCli={}, total=0, parcial=false;
+        cobrarPend.forEach(function(c){
+          var abos=(c.abonos||[]).reduce(function(a,ab){return a+(parseFloat(ab.monto)||0);},0);
+          var pend=Math.max(0,Math.round(((c.monto||0)-abos)*100)/100);
+          var mo=c.moneda||"USDT", rate=getRateToUsdt(mo);
+          var pu=mo==="USDT"?pend:(rate?pend/rate:null);
+          var k=String(c.cliente||"").trim()||"Sin nombre";
+          var o=porCli[k]=porCli[k]||{n:0,mon:{},u:0,abo:0,parcial:false};
+          o.n++; o.mon[mo]=(o.mon[mo]||0)+pend; o.abo+=abos;
+          if(pu===null){ o.parcial=true; parcial=true; } else { o.u+=pu; total+=pu; }
+        });
+        var filas=Object.keys(porCli).sort(function(a,b){return porCli[b].u-porCli[a].u;}).map(function(k){
+          var o=porCli[k];
+          return "<tr><td style='font-weight:700'>"+_escAud(k)+sub(Object.keys(o.mon).map(function(m){return nat(o.mon[m],m);}).join(" · ")+" · "+o.n+" remesa"+(o.n===1?"":"s")+(o.abo>0?" · ya abonó "+f2l(o.abo):""))+"</td>"+
+            "<td style='text-align:right;font-weight:700;color:var(--inf-azul)'>"+(o.parcial?"<span style='color:var(--inf-resta)'>parcial</span> ":"")+"$"+f2l(o.u)+"</td></tr>";
+        }).join("");
+        return "<div>"+h3("Te deben de remesas")+(
+          tab("<tr><th>Cliente</th><th style='text-align:right'>Vale</th></tr>",filas,
+            fTot(Object.keys(porCli).length+" cliente"+(Object.keys(porCli).length===1?"":"s"),(parcial?"parcial ":"")+"$"+f2l(total))))+"</div>";
+      })()+
+      // Préstamos por su CAPITAL pendiente, con la misma regla que el capital
+      // (_pendientePrestamo, ARREGLO 71). Antes esta tabla sumaba capital +
+      // interés: decía $463,74 donde la hoja 1 decía $437,77 — la diferencia,
+      // $25,97, eran los intereses que todavía no son suyos.
+      (function(){
+        if(!prestActivos.length) return "<div>"+h3("Te deben de préstamos")+"<div style='font-size:12px;color:var(--inf-tinta2)'>No hay préstamos activos.</div></div>";
+        var total=0, interes=0, parcial=false;
+        var filas=prestActivos.map(function(p){
+          var pp=_pendientePrestamo(p); if(pp.pend<=0) return "";
+          var mon=p.mon||"USDT", r=(mon==="USDT"||mon==="USD")?1:getRateToUsdt(mon);
+          var pu=r?pp.cap/r:null;
+          if(pu===null) parcial=true; else { total+=pu; interes+=pp.int/r; }
+          var base=parseFloat(p.capital!==undefined?p.capital:(p.monto||p.sal))||0;
+          return "<tr><td style='font-weight:700'>"+_escAud(p.desc||"—")+sub("falta "+nat(pp.cap,mon)+" de "+nat(base,mon)+(pp.int>0.009?" · + "+nat(pp.int,mon)+" de interés":""))+"</td>"+
+            "<td style='text-align:right;font-weight:700;color:var(--inf-azul)'>"+(pu!==null?"$"+f2l(pu):"<span style='color:var(--inf-resta)'>Sin tasa</span>")+"</td></tr>";
+        }).join("");
+        return "<div>"+h3("Te deben de préstamos")+(
+          tab("<tr><th>A quién · capital que falta</th><th style='text-align:right'>Vale</th></tr>",filas,
+            fTot("Total",(parcial?"parcial ":"")+"$"+f2l(total)))+
+          (interes>0.009?nota("Además hay <b>$"+f2l(interes)+"</b> de intereses pactados. <b>No suman</b>: son tuyos cuando paguen."):""))+"</div>";
+      })()+"</div>"
     ):"");
 
-    // ── 2 · COMO LE FUE EL MES ────────────────────────────────────────
-    var netoEmpresa=Math.round(((calc.utilidadEmpresa||0)-(calc.sueldo||0))*100)/100;
-    ap("Cómo le fue el mes",
-      granNum("Lo que dejó el mes, ya descontado todo",usd(netoEmpresa)+" USDT",
-        calc.ops+" operaciones · ganancia bruta $"+f2l(calc.ganBrutaTotal)+" USDT")+
-      tab("<tr><th>Concepto</th><th style='text-align:right'>Monto</th></tr>",
-        "<tr><td style='font-size:12px'>Operaciones realizadas en el mes</td><td style='text-align:right;font-size:12px;font-weight:700;color:var(--inf-azul)'>"+calc.ops+"</td></tr>"+
-        row("Ganancia bruta de todas las operaciones",calc.ganBrutaTotal,"var(--inf-tinta)")+
-        // ARREGLO 143: si vendio mercancia este mes, su ganancia sale dicha.
-        // Dentro de la bruta sin nombrarla, el salto no se puede explicar —
-        // que es justo lo que pasaba con el interes de los prestamos antes de
-        // que tuviera su propia fila.
-        ((calc.ganMercancia||0)>0.009||(calc.ganMercanciaCant||0)>0
-          ? "<tr><td style='font-size:12px;padding-left:14px;color:var(--inf-tinta2)'>de eso, mercancía vendida ("+(calc.ganMercanciaCant||0)+"): vendió $"+f2l(calc.ganMercanciaVenta||0)+" de algo que le costó $"+f2l(calc.ganMercanciaCosto||0)+"</td>"+
-            "<td style='text-align:right;font-size:12px;font-weight:700;color:var(--inf-azul)'>$"+f2l(calc.ganMercancia||0)+"</td></tr>"
-          : "")+
-        // ARREGLO 57: el desglose tiene que cuadrar. El interes de prestamos
-        // entra en ganBrutaTotal pero NO en miGanOperaciones, y sin esta fila
-        // el desglose saltaba de 226,89 a 221,50 sin nada que lo explicara.
-        (calc.ganPrestamos>0?row("De eso, intereses de préstamos ("+calc.ganPrestamosCant+" abono"+(calc.ganPrestamosCant!==1?"s":"")+")"+(calc.ganRecargosCobro>0?" con $"+f2(calc.ganRecargosCobro)+" de recargos de cobro":"")+" — se apuntan aparte y no entran en la utilidad",calc.ganPrestamos,"var(--inf-tinta)"):"")+
-        (calc.ganExtraEmp>0?row("+ Ganancias extra de la empresa",calc.ganExtraEmp,"var(--inf-tinta)"):"")+
-        (calc.gasEEUU>0?row("− Gastos de EE.UU. compartidos (su "+(100-calc.socioPorcentajeEE)+"% de $"+f2(calc.gasEEUU)+")",Math.round(calc.gasEEUU*(1-calc.socioPorcentajeEE/100)*100)/100,"var(--inf-resta)"):"")+
-        (calc.socioParte>0?row("− "+calc.socioNombreEE+" ("+calc.socioPorcentajeEE+"% de sus rutas)",calc.socioParte,"var(--inf-resta)"):"")+
-        (calc.totalCom>0?row("− Otros socios",calc.totalCom,"var(--inf-resta)"):"")+
-        row("= Ganancia de operaciones que le queda",calc.miGanOperaciones,"var(--inf-tinta)")+
-        row("− Egresos de la empresa pagados",calc.egEmpPag,"var(--inf-resta)")+
-        row("= Utilidad de la empresa",calc.utilidadEmpresa,"var(--inf-tinta)")+
-        (calc.sueldo>0?row("− Su sueldo ("+calc.pctSueldo+"% de la utilidad)",calc.sueldo,"var(--inf-resta)"):"")+
-        "<tr style='background:var(--inf-suave)'><td style='font-size:12px;font-weight:800'>= QUEDÓ EN LA EMPRESA</td>"+
-        "<td style='text-align:right;font-size:14px;font-weight:900;color:"+(netoEmpresa>=0?"var(--inf-azul)":"var(--inf-resta)")+"'>"+usd(netoEmpresa)+" USDT</td></tr>")+
-      // Las ganancias extra tienen su detalle, pero son parte de "como le fue
-      // el mes": una hoja propia para dos lineas seria media hoja en blanco.
-      (calc.ganExtraItems&&calc.ganExtraItems.length?
-        h3("Las ganancias extra, una por una")+
-        tab("<tr><th>Fecha</th><th>Qué fue</th><th>Moneda</th><th style='text-align:right'>Monto</th><th style='text-align:right'>Equivale a</th><th>Tipo</th></tr>",
-          calc.ganExtraItems.map(function(g){
-            return "<tr><td>"+g.d+"</td><td>"+g.desc+"</td><td style='text-align:center'>"+g.mon+"</td>"+
-              "<td style='text-align:right'>"+f2l(g.monto)+"</td>"+
-              "<td style='text-align:right;font-weight:700'>+$"+f2l(g.usdt)+"</td>"+
-              "<td style='text-align:center'><span class='chip'>"+g.tipo+"</span></td></tr>";
-          }).join(""),
-          "<tr style='background:var(--inf-suave)'><td colspan='4' style='font-weight:800'>TOTAL EXTRAS</td>"+
-          "<td style='text-align:right;font-weight:900'>+$"+f2l(calc.ganExtraEmp+calc.ganExtraPer)+"</td><td></td></tr>"):"")+
-      nota("<b>La ganancia es la diferencia entre lo que le costó el USDT y a cuánto lo vendió.</b> No hay otra fuente. "+
-        (calc.ganPrestamos>0?"Los intereses de préstamos se apuntan como línea aparte y no entran en la utilidad de la empresa ni en el sueldo. ":"")+
-        "El sueldo se acumula mes a mes; lo que puede gastar hoy está en el apartado de gastos personales."));
-
-    // ── 3 · POR DONDE ENTRO · RUTA POR RUTA ───────────────────────────
-    // Sus palabras: "solamente por donde salieron, cuanto salio por cada ruta".
-    ap("Por dónde entró · ruta por ruta",
+    // ── HOJA 3 · REMESAS Y USDT ─────────────────────────────────────────
+    ap("Remesas y USDT",
       (function(){
-        var tOps=0,tGan=0,tMi=0;
-        var filas=Object.keys(porRuta).sort().map(function(rt){
+        var tOps=0,tGan=0;
+        var filas=Object.keys(porRuta).sort(function(a,b){return porRuta[b].ops-porRuta[a].ops;}).map(function(rt){
           var g=porRuta[rt];
           var cs=calc.comisionesSocios.find(function(s){return s.rutas.indexOf(rt)!==-1;});
-          var csMontoRuta=cs?Math.round(g.gan*(cs.pct/100)*100)/100:0;
-          var isEERuta=!!g._isEE;
-          var eeMontoRuta=isEERuta?Math.round(g.gan*(calc.socioPorcentajeEE/100)*100)/100:0;
-          var comLabel=cs?(cs.nombre+" ("+cs.pct+"%)"):isEERuta?(calc.socioNombreEE+" ("+calc.socioPorcentajeEE+"%)"):null;
-          var comMonto=cs?csMontoRuta:isEERuta?eeMontoRuta:0;
-          var miGan=Math.round((g.gan-comMonto)*100)/100;
-          tOps+=g.ops; tGan+=g.gan; tMi+=miGan;
-          return "<tr><td style='font-weight:600'>"+rt+"</td><td style='text-align:center'>"+g.ops+"</td>"+
-            "<td style='text-align:right'>"+f2l(g.vol)+" "+g.mon+"</td>"+
-            "<td style='text-align:right;font-weight:700'>$"+f2l(g.gan)+"</td>"+
-            "<td style='text-align:right;color:var(--inf-resta)'>"+(comLabel?"−$"+f2l(comMonto)+"<div style='font-size:10px'>"+comLabel+"</div>":"—")+"</td>"+
-            "<td style='text-align:right;font-weight:700;color:var(--inf-azul)'>$"+f2l(miGan)+"</td></tr>";
+          var com=cs?(cs.nombre+": "+cs.pct+"%"):g._isEE?(calc.socioNombreEE+": "+calc.socioPorcentajeEE+"%"):"";
+          // Una vuelta (entran bolívares) en $0 es lo correcto: ahí se COMPRAN
+          // bolívares y la ganancia sale cuando se entregan (ARREGLO 254). Sin
+          // decirlo, se lee como una ruta que no sirve.
+          var vuelta=(g.mon==="VES"&&Math.abs(g.gan)<0.009)?"aquí compras bolívares: la ganancia sale cuando los entregas":"";
+          tOps+=g.ops; tGan+=g.gan;
+          return "<tr><td style='font-weight:600'>"+_escAud(rt)+((com||vuelta)?sub([com?"parte de "+_escAud(com):"",vuelta].filter(Boolean).join(" · ")):"")+"</td>"+
+            "<td style='text-align:right'>"+g.ops+"</td><td style='text-align:right'>"+nat(g.vol,g.mon)+"</td>"+
+            "<td style='text-align:right;font-weight:700'>"+usd(g.gan)+"</td></tr>";
         }).join("");
         if(!filas) return "";
-        return tab("<tr><th>Ruta</th><th style='text-align:center'>Ops</th><th style='text-align:right'>Entró (volumen)</th><th style='text-align:right'>Ganancia bruta</th><th style='text-align:right'>Comisión del socio</th><th style='text-align:right'>Le queda</th></tr>",
-          filas,
-          "<tr style='background:var(--inf-suave)'><td style='font-weight:800'>TOTAL</td><td style='text-align:center;font-weight:800'>"+tOps+"</td>"+
-          "<td style='text-align:right;color:var(--inf-tinta2);font-size:10px'>cada ruta en su moneda</td>"+
-          "<td style='text-align:right;font-weight:900'>$"+f2l(tGan)+"</td><td></td>"+
-          "<td style='text-align:right;font-weight:900;color:var(--inf-azul)'>$"+f2l(tMi)+"</td></tr>")+
-          // El volumen NO se suma entre rutas: cada una entra en su moneda y
-          // sumar reales con bolivares da un numero que no existe. Es el mismo
-          // error que enseñaba "$177,00" en Por cobrar sumando 97 y 80 reales.
-          nota("El volumen de cada ruta va <b>en su propia moneda</b> y por eso la columna no lleva total: sumar reales con bolívares daría un número que no existe. Lo que sí se puede sumar es la ganancia, que está en USDT.");
-      })());
-
-    // ── 4 · MOVIMIENTOS DE BANCO ──────────────────────────────────────
-    // Sus palabras: "movimientos de banco y todo eso si me interesa". Aqui van
-    // los saldos de cada cuenta, los traspasos entre cuentas y las compras y
-    // ventas de USDT, que son las que de verdad mueven su dinero. Lo que se
-    // fue es el detalle remesa por remesa.
-    ap("Movimientos de banco",
-      h3("Saldo de cada cuenta al "+fechaSaldosInforme+(_esCierrePasado?" (cierre de "+mesLabel+")":""))+
-      tab("<tr><th>Cuenta</th><th style='text-align:center'>Moneda</th><th style='text-align:right'>Saldo</th><th style='text-align:right'>Equivale a</th></tr>",
-        // ARREGLO 57: 6 de sus 15 cuentas estan en cero. No aportan al total y
-        // en un papel que sale fuera solo hacen ruido, pero se cuentan al pie:
-        // un saldo en cero que deberia tener dinero es justo lo que querria ver.
-        cuentasParaInforme.filter(function(c){return Math.abs(parseFloat(c.saldo)||0)>0.009;}).map(function(c){
-          var rate=getRateToUsdt(c.moneda);
-          var usdt=c.moneda==="USDT"?(parseFloat(c.saldo)||0):(rate?((parseFloat(c.saldo)||0)/rate):null);
-          return "<tr><td style='font-weight:600'>"+_escAud(c.nombre)+"</td><td style='text-align:center'>"+c.moneda+"</td>"+
-            "<td style='text-align:right;font-weight:700'>"+f2l(parseFloat(c.saldo)||0)+"</td>"+
-            "<td style='text-align:right;color:var(--inf-azul)'>"+(usdt!==null?"≈ $"+f2l(usdt):"<span style='color:var(--inf-resta)'>Sin tasa</span>")+"</td></tr>";
-        }).join("")+
-        (function(){
-          var vacias=cuentasParaInforme.filter(function(c){return Math.abs(parseFloat(c.saldo)||0)<=0.009;}).length;
-          return vacias?"<tr><td colspan='4' style='font-size:10px;color:var(--inf-tinta2);font-style:italic'>"+vacias+" cuenta"+(vacias!==1?"s":"")+" más en cero, sin saldo que informar</td></tr>":"";
-        })(),
-        "<tr><td colspan='3' style='font-size:10.5px;color:var(--inf-tinta2)'>Inventario de USDT disponible</td>"+
-        "<td style='text-align:right;color:var(--inf-tinta2)'>$"+f2l(invUsdtPDF)+"</td></tr>"+
-        "<tr style='background:var(--inf-suave)'><td colspan='3' style='font-weight:800'>TOTAL EN LAS CUENTAS</td>"+
-        "<td style='text-align:right;font-weight:900;color:var(--inf-azul)'>$"+f2l(totalUsdtCuentas)+" USDT</td></tr>")+
-      (dm.usdt.length?
-        h3("Compras y ventas de USDT del mes · "+dm.usdt.length)+
-        tab("<tr><th>Fecha</th><th>Qué hizo</th><th style='text-align:right'>Entregó</th><th style='text-align:right'>Recibió</th><th style='text-align:right'>Tasa</th><th>Cuenta</th></tr>",
-          dm.usdt.map(function(x){
-            return "<tr><td>"+x.fecha+"</td><td style='font-weight:600'>"+(x.tipo==="compra"?"Compró USDT":"Vendió USDT")+"</td>"+
-              "<td style='text-align:right'>"+(x.tipo==="compra"?f2l(x.montOrigen)+" "+x.moneda:f2l(x.usdt)+" USDT")+"</td>"+
-              "<td style='text-align:right'>"+(x.tipo==="compra"?f2l(x.usdt)+" USDT":f2l(x.bs)+" "+x.moneda)+"</td>"+
-              "<td style='text-align:right'>"+f4(x.tasa)+"</td><td>"+x.cuenta+"</td></tr>";
-          }).join("")):"")+
-      (dm.traspasos.length?
-        h3("Traspasos entre sus cuentas · "+dm.traspasos.length)+
-        tab("<tr><th>Fecha</th><th>Desde</th><th>Hacia</th><th style='text-align:right'>Monto</th><th>Nota</th></tr>",
-          dm.traspasos.map(function(x){
-            return "<tr><td>"+ds(x.fecha)+"</td><td>"+x.origen+"</td><td>"+x.destino+"</td>"+
-              "<td style='text-align:right;font-weight:700'>"+f2l(x.monto)+" "+x.moneda+"</td><td>"+_escAud(x.nota)+"</td></tr>";
-          }).join("")):"")+
-      nota("La compra y la venta de USDT es de donde sale toda la ganancia, así que estas dos tablas son el movimiento de verdad. El detalle de cada remesa no va en este informe: lo que importa de las remesas está en el apartado de rutas y en el de clientes."));
-
-    // ── 5 · CLIENTES ──────────────────────────────────────────────────
-    // Sus palabras: "me gustaria saber tambien cuanto mando cada cliente,
-    // cuantas veces mando un cliente". Esto no estaba en ningun sitio del
-    // informe: habia una lista de remesas una por una, que es justo lo que
-    // dijo que no le hace falta.
-    ap("Clientes · cuánto mandó cada uno",
+        return blq("Ruta por ruta",
+          tab("<tr><th>Ruta</th><th style='text-align:right'>Ops</th><th style='text-align:right'>Movió</th><th style='text-align:right'>Ganancia</th></tr>",filas,
+            "<tr style='background:var(--inf-suave)'><td style='font-weight:800'>Remesas</td><td style='text-align:right;font-weight:800'>"+tOps+"</td>"+
+            "<td style='text-align:right;font-size:10px;color:var(--inf-tinta2)'>cada una en su moneda</td>"+
+            "<td style='text-align:right;font-weight:900;color:var(--inf-azul)'>"+usd(tGan)+"</td></tr>"));
+      })()+
+      // Compras y ventas de USDT POR SEMANA, no una por una: 77 filas no las lee
+      // nadie. Lo que se cuenta es lo de siempre —compras pagadas en reales y
+      // ventas cobradas en bolívares— y lo demás va dicho aparte, por tipo.
+      (function(){
+        if(!dm.usdt.length) return "";
+        var sem=function(x){ var d=parseInt(String(x.iso||"").slice(8,10),10)||1; return d<=7?0:d<=14?1:d<=21?2:3; };
+        var rot=["1 – 7","8 – 14","15 – 21","22 – fin"];
+        var W=[0,1,2,3].map(function(){ return {cu:0,cm:0,vu:0,vm:0}; }), otros={};
+        dm.usdt.forEach(function(x){
+          if(x.tipo==="compra"&&x.moneda==="BRL"){ W[sem(x)].cu+=x.usdt; W[sem(x)].cm+=x.montOrigen; }
+          else if(x.tipo!=="compra"&&x.moneda==="VES"){ W[sem(x)].vu+=x.usdt; W[sem(x)].vm+=x.bs; }
+          else { var k=x.tipo+"|"+x.moneda; var o=otros[k]=otros[k]||{tipo:x.tipo,mon:x.moneda,u:0,m:0,n:0};
+            o.n++; o.u+=x.usdt; o.m+=(x.tipo==="compra"?x.montOrigen:x.bs); }
+        });
+        var T={cu:0,cm:0,vu:0,vm:0};
+        var tasa=function(m,u,dec){ return u>0.009?(dec?f4(m/u):f2l(m/u)):"–"; };
+        var filas=W.map(function(w,i){
+          T.cu+=w.cu;T.cm+=w.cm;T.vu+=w.vu;T.vm+=w.vm;
+          if(w.cu<0.009&&w.vu<0.009) return "";
+          return "<tr><td>"+rot[i]+"</td><td style='text-align:right'>"+(w.cu>0.009?f2l(w.cu)+" USDT"+sub("pagaste R$ "+f2l(w.cm)):"–")+"</td>"+
+            "<td style='text-align:right'>"+tasa(w.cm,w.cu,true)+"</td>"+
+            "<td style='text-align:right'>"+(w.vu>0.009?f2l(w.vu)+" USDT"+sub("recibiste Bs "+f2l(w.vm)):"–")+"</td>"+
+            "<td style='text-align:right'>"+tasa(w.vm,w.vu,false)+"</td></tr>";
+        }).join("");
+        var ot=Object.keys(otros).map(function(k){ var o=otros[k];
+          return (o.tipo==="compra"?"compraste "+f2l(o.u)+" USDT con "+nat(o.m,o.mon):"vendiste "+f2l(o.u)+" USDT por "+nat(o.m,o.mon))+" ("+o.n+")"; });
+        return blq("Compras y ventas de USDT, por semana",
+          tab("<tr><th>Semana</th><th style='text-align:right'>Compraste con reales</th><th style='text-align:right'>Tasa media</th><th style='text-align:right'>Vendiste por bolívares</th><th style='text-align:right'>Tasa media</th></tr>",filas,
+            "<tr style='background:var(--inf-suave);font-weight:800'><td>Mes</td><td style='text-align:right'>"+f2l(T.cu)+" USDT</td><td style='text-align:right'>"+tasa(T.cm,T.cu,true)+"</td>"+
+            "<td style='text-align:right'>"+f2l(T.vu)+" USDT</td><td style='text-align:right'>"+tasa(T.vm,T.vu,false)+"</td></tr>")+
+          (ot.length?nota("Aparte: "+ot.join(" · ")+"."):""));
+      })()+
+      // Los 10 clientes que más mandaron y una fila con el resto. El total sigue
+      // siendo el de todos: la tabla se puede sumar a mano.
       (function(){
         var porCli={};
         todasOps.forEach(function(r){
           var k=String(r.cl||"").trim()||"Sin nombre";
-          if(!porCli[k]) porCli[k]={n:0,gan:0,mon:{},usdt:0,parcial:false,rutas:{}};
-          var c=porCli[k];
+          var c=porCli[k]=porCli[k]||{n:0,gan:0,usdt:0,parcial:false,vuelta:true};
           c.n++; c.gan+=parseFloat(r.pr)||0;
           var mo=r.orig||"USDT", am=parseFloat(r.am)||0;
-          c.mon[mo]=(c.mon[mo]||0)+am;
-          if(r.rt) c.rutas[r.rt]=1;
-          // Para sumar entre monedas se convierte con getRateToUsdt(), que
-          // DIVIDE; y si a una moneda le falta la tasa el total se marca
-          // "parcial" en vez de quedarse corto en silencio. Un total corto que
-          // parece completo es peor que no dar total.
-          if(mo==="USDT") c.usdt+=am;
-          else { var t=getRateToUsdt(mo); if(t) c.usdt+=am/t; else c.parcial=true; }
+          if(mo!=="VES") c.vuelta=false;
+          if(mo==="USDT") c.usdt+=am; else { var t=getRateToUsdt(mo); if(t) c.usdt+=am/t; else c.parcial=true; }
         });
-        var lista=Object.keys(porCli).map(function(k){ var o=porCli[k]; o.cl=k; return o; })
-          .sort(function(a,b){ return b.usdt-a.usdt; });
+        var lista=Object.keys(porCli).map(function(k){ var o=porCli[k]; o.cl=k; return o; }).sort(function(a,b){return b.usdt-a.usdt;});
         if(!lista.length) return "";
-        var tN=0,tU=0,tG=0,algoParcial=false;
-        var filas=lista.map(function(o){
-          tN+=o.n; tU+=o.usdt; tG+=o.gan; if(o.parcial) algoParcial=true;
-          var mandado=Object.keys(o.mon).map(function(m){ return f2l(o.mon[m])+" "+m; }).join("<br>");
-          return "<tr><td style='font-weight:700'>"+_escAud(o.cl)+"</td>"+
-            "<td style='text-align:center;font-weight:700'>"+o.n+"</td>"+
-            "<td style='text-align:right'>"+mandado+"</td>"+
-            "<td style='text-align:right;color:var(--inf-azul);font-weight:700'>"+(o.parcial?"<span style='color:var(--inf-resta)'>parcial</span> $"+f2l(o.usdt):"$"+f2l(o.usdt))+"</td>"+
-            "<td style='text-align:right;font-weight:700'>$"+f2l(o.gan)+"</td>"+
-            "<td style='font-size:10.5px;color:var(--inf-tinta2)'>"+Object.keys(o.rutas).join(", ")+"</td></tr>";
-        }).join("");
-        return granNum("Clientes que mandaron este mes",lista.length+(lista.length===1?" cliente":" clientes"),
-          tN+" operaciones entre todos · el que más mandó fue "+lista[0].cl+" con $"+f2l(lista[0].usdt)+" USDT en "+lista[0].n+(lista[0].n===1?" operación":" operaciones"))+
-          tab("<tr><th>Cliente</th><th style='text-align:center'>Veces</th><th style='text-align:right'>Cuánto mandó</th><th style='text-align:right'>Equivale a</th><th style='text-align:right'>Ganancia que dejó</th><th>Rutas</th></tr>",
-            filas,
-            "<tr style='background:var(--inf-suave)'><td style='font-weight:800'>TOTAL · "+lista.length+" clientes</td>"+
-            "<td style='text-align:center;font-weight:800'>"+tN+"</td><td></td>"+
-            "<td style='text-align:right;font-weight:900;color:var(--inf-azul)'>"+(algoParcial?"<span style='color:var(--inf-resta)'>parcial</span> $"+f2l(tU):"$"+f2l(tU))+"</td>"+
-            "<td style='text-align:right;font-weight:900'>$"+f2l(tG)+"</td><td></td></tr>")+
-          nota("\"Cuánto mandó\" es lo que el cliente entregó, en la moneda en que lo entregó. La columna de al lado lo pasa a USDT con la tasa de referencia para poder compararlos y sumarlos."+
-            (algoParcial?" <b>Donde dice \"parcial\" falta la tasa de alguna moneda</b>, así que ese total está incompleto.":""));
+        var TOP=10, top=lista.slice(0,TOP), resto=lista.slice(TOP);
+        var tN=0,tU=0,tG=0,parcial=false;
+        lista.forEach(function(o){ tN+=o.n; tU+=o.usdt; tG+=o.gan; if(o.parcial) parcial=true; });
+        var fila=function(nom,n,u,g,par){ return "<tr><td style='font-weight:600'>"+nom+"</td><td style='text-align:right'>"+n+"</td>"+
+          "<td style='text-align:right'>"+(par?"<span style='color:var(--inf-resta)'>parcial</span> ":"")+"$"+f2l(u)+"</td><td style='text-align:right;font-weight:700'>"+usd(g)+"</td></tr>"; };
+        var rN=0,rU=0,rG=0,rP=false; resto.forEach(function(o){ rN+=o.n; rU+=o.usdt; rG+=o.gan; if(o.parcial) rP=true; });
+        return blq("Los clientes que más mandaron",
+          tab("<tr><th>Cliente</th><th style='text-align:right'>Veces</th><th style='text-align:right'>Mandó</th><th style='text-align:right'>Ganancia</th></tr>",
+            top.map(function(o){ return fila(_escAud(o.cl)+(o.vuelta?" <span class='chip'>vuelta</span>":""),o.n,o.usdt,o.gan,o.parcial); }).join("")+
+            (resto.length?fila("<span style='font-weight:400;color:var(--inf-tinta2)'>otros "+resto.length+" cliente"+(resto.length===1?"":"s")+"</span>",rN,rU,rG,rP):""),
+            "<tr style='background:var(--inf-suave);font-weight:800'><td>"+lista.length+" clientes</td><td style='text-align:right'>"+tN+"</td>"+
+            "<td style='text-align:right'>"+(parcial?"parcial ":"")+"$"+f2l(tU)+"</td><td style='text-align:right;color:var(--inf-azul)'>"+usd(tG)+"</td></tr>")+
+          nota("\"Mandó\" es lo que entregó el cliente, pasado a USDT con la tasa de referencia para poder compararlo."+(parcial?" Donde dice \"parcial\" falta la tasa de alguna moneda.":"")));
       })());
 
-    // ── 6 · POR COBRAR ────────────────────────────────────────────────
-    // Sus palabras: "por lo menos, cuentas por cobrar. Ok, cuantas remesas son
-    // de cuentas por cobrar. Cuales son los clientes que falta por cobrar".
-    ap("Por cobrar · quién le debe y cuánto",
+    // ── HOJA 4 · EN QUÉ SE FUE ──────────────────────────────────────────
+    ap("En qué se fue",
       (function(){
-        if(!cobrarPend.length)
-          return "<div style='padding:14px 16px;background:var(--inf-suave);border:1.5px solid var(--inf-linea);border-radius:10px;font-size:13px;font-weight:700;color:var(--inf-azul)'>No hay nada por cobrar: todas las remesas del mes están cobradas.</div>";
-        var totalUsdt=0, parcial=false;
-        var filas=cobrarPend.map(function(c){
-          var abos=(c.abonos||[]).reduce(function(a,ab){return a+(parseFloat(ab.monto)||0);},0);
-          var pend=Math.max(0,Math.round(((c.monto||0)-abos)*100)/100);
-          var mo=c.moneda||"USDT";
-          var rate=getRateToUsdt(mo);
-          var pu=(mo==="USDT")?pend:(rate?Math.round(pend/rate*100)/100:null);
-          if(pu===null) parcial=true; else totalUsdt+=pu;
-          var ganPend=(pend>0&&c.monto>0)?Math.round((parseFloat(c.ganancia)||0)*(pend/(c.monto||1))*100)/100:(parseFloat(c.ganancia)||0);
-          return "<tr><td style='font-weight:700'>"+_escAud(c.cliente)+"</td><td style='font-size:10.5px;color:var(--inf-tinta2)'>"+_escAud(c.ruta||"")+"</td>"+
-            "<td style='text-align:right;font-weight:700'>"+f2l(pend)+" "+mo+
-              (abos>0?"<div style='font-size:10px;color:var(--inf-tinta2);font-weight:400'>ya abonó "+f2l(abos)+"</div>":"")+"</td>"+
-            "<td style='text-align:right;color:var(--inf-azul);font-weight:700'>"+(pu!==null?"$"+f2l(pu):"<span style='color:var(--inf-resta)'>Sin tasa</span>")+"</td>"+
-            "<td style='text-align:right;font-weight:700'>+$"+f2l(ganPend)+"</td></tr>";
-        }).join("");
-        totalUsdt=Math.round(totalUsdt*100)/100;
-        var clientes=cobrarPend.map(function(c){return c.cliente;}).filter(_unicos);
-        return granNum("Pendiente de cobrar","$"+f2l(totalUsdt)+" USDT",
-          cobrarPend.length+(cobrarPend.length===1?" remesa":" remesas")+" sin cobrar, de "+clientes.length+(clientes.length===1?" cliente":" clientes")+
-          (parcial?" · el total está incompleto: falta la tasa de alguna moneda":""))+
-          tab("<tr><th>Cliente</th><th>Ruta</th><th style='text-align:right'>Le debe</th><th style='text-align:right'>Equivale a</th><th style='text-align:right'>Ganancia que trae</th></tr>",
-            filas,
-            "<tr style='background:var(--inf-suave)'><td colspan='3' style='font-weight:800'>TOTAL POR COBRAR</td>"+
-            "<td style='text-align:right;font-weight:900;color:var(--inf-azul)'>"+(parcial?"<span style='color:var(--inf-resta)'>parcial</span> $"+f2l(totalUsdt):"$"+f2l(totalUsdt))+"</td><td></td></tr>")+
-          nota("Esto es dinero de remesas <b>ya entregadas al cliente</b> que él todavía no ha pagado. Los bolívares o los reales ya salieron de la cuenta: por eso cuenta como capital de la empresa, pero está afuera.");
-      })());
-
-    // ── 7 · PRESTAMOS ─────────────────────────────────────────────────
-    ap("Préstamos · quién le debe y cuánto falta",
-      (function(){
-        if(!prestActivos.length)
-          return "<div style='padding:14px 16px;background:var(--inf-suave);border:1.5px solid var(--inf-linea);border-radius:10px;font-size:13px;font-weight:700;color:var(--inf-azul)'>No hay préstamos activos.</div>";
-        var totalUsdt=0, parcial=false;
-        var filas=prestActivos.map(function(p){
-          var mon=p.mon||"USDT";
-          var base=parseFloat(p.monto||p.sal)||0;
-          var abos=(p.abonos||[]).reduce(function(a,ab){return a+(parseFloat(ab.monto)||0);},0);
-          var ent=parseFloat(p.ent)||0;
-          var rec=Math.round((abos+ent)*100)/100;
-          var pend=Math.max(0,Math.round((base-rec)*100)/100);
-          var rate=getRateToUsdt(mon);
-          var pu=(mon==="USDT")?pend:(rate?Math.round(pend/rate*100)/100:null);
-          if(pu===null) parcial=true; else totalUsdt+=pu;
-          var pct=base>0?Math.round(rec/base*100):0;
-          return "<tr><td style='font-weight:700'>"+(p.desc||"—")+"</td><td style='text-align:center'>"+mon+"</td>"+
-            "<td style='text-align:right'>"+f2l(base)+"</td>"+
-            "<td style='text-align:right'>"+f2l(rec)+"<div style='font-size:10px;color:var(--inf-tinta2)'>"+pct+"% devuelto</div></td>"+
-            "<td style='text-align:right;font-weight:700;color:var(--inf-resta)'>"+f2l(pend)+"</td>"+
-            "<td style='text-align:right;font-weight:700;color:var(--inf-azul)'>"+(pu!==null?"$"+f2l(pu):"<span style='color:var(--inf-resta)'>Sin tasa</span>")+"</td></tr>";
-        }).join("");
-        totalUsdt=Math.round(totalUsdt*100)/100;
-        return granNum("Prestado y todavía sin devolver","$"+f2l(totalUsdt)+" USDT",
-          prestActivos.length+(prestActivos.length===1?" préstamo activo":" préstamos activos")+
-          (parcial?" · el total está incompleto: falta la tasa de alguna moneda":""))+
-          tab("<tr><th>A quién</th><th style='text-align:center'>Moneda</th><th style='text-align:right'>Le prestó</th><th style='text-align:right'>Ya devolvió</th><th style='text-align:right'>Falta</th><th style='text-align:right'>Equivale a</th></tr>",
-            filas,
-            "<tr style='background:var(--inf-suave)'><td colspan='4' style='font-weight:800'>TOTAL QUE FALTA POR COBRAR</td>"+
-            "<td></td><td style='text-align:right;font-weight:900;color:var(--inf-azul)'>"+(parcial?"<span style='color:var(--inf-resta)'>parcial</span> $"+f2l(totalUsdt):"$"+f2l(totalUsdt))+"</td></tr>")+
-          // ARREGLO 71: el interes no es capital hasta que se cobra.
-          ((cap&&cap.interesPrestamos>0.009)?nota("Lo de arriba es el <b>capital</b> prestado que falta por devolver. Los intereses pactados —<b>$"+f2l(cap.interesPrestamos)+" USDT</b>— se cobran aparte y <b>no cuentan como capital</b> hasta que el cliente los paga."):"");
-      })());
-
-    // ── 8 · EGRESOS DE LA EMPRESA ─────────────────────────────────────
-    ap("Egresos de la empresa · en qué se fue",
-      (function(){
-        // ARREGLO 150: el % de cada categoria se mide contra `calc.egEmpPag`,
-        // que ya viene sin mercancia. Sin filtrar aqui, la suma de las barras
-        // pasa del 100% y la lista no cuadra con su propio total.
-        var catEmp={};
-        _egOperativos(egEmpM).filter(function(e){return e.pagada;}).forEach(function(e){
-          var c=e.categoria||e.cat||"General"; catEmp[c]=(catEmp[c]||0)+(parseFloat(e.usdt)||0);
-        });
-        var barras=Object.keys(catEmp).sort(function(a,b){return catEmp[b]-catEmp[a];}).map(function(c){
+        // Barras con el ancho en PÍXELES. Con un % dentro de un inline-block la
+        // barra salía vacía en el PDF de noviembre: el clon que dibuja
+        // html2canvas no le daba ancho al padre.
+        var barras=catOrden.map(function(c){
           var pct=calc.egEmpPag>0?Math.round(catEmp[c]/calc.egEmpPag*100):0;
-          return "<tr><td style='font-size:12px'>"+c+"</td>"+
-            "<td><div style='background:var(--inf-suave);border:1px solid var(--inf-linea);border-radius:4px;height:11px;width:140px;display:inline-block;vertical-align:middle'><div style='background:var(--inf-azul);border-radius:4px;height:100%;width:"+pct+"%'></div></div></td>"+
-            "<td style='text-align:right;color:var(--inf-resta);font-weight:700'>$"+f2l(catEmp[c])+"</td>"+
-            "<td style='color:var(--inf-tinta2);font-size:10.5px;text-align:right'>"+pct+"%</td></tr>";
+          return "<tr><td style='font-size:12px;width:170px'>"+_escAud(c)+"</td>"+
+            "<td><div style='width:180px;height:10px;background:var(--inf-suave);border:1px solid var(--inf-linea);border-radius:5px;overflow:hidden'>"+
+              "<div style='width:"+Math.round(pct*1.8)+"px;height:10px;background:var(--inf-azul)'></div></div></td>"+
+            "<td style='text-align:right;color:var(--inf-tinta2)'>"+pct+"%</td>"+
+            "<td style='text-align:right;font-weight:700;color:var(--inf-resta)'>$"+f2l(catEmp[c])+"</td></tr>";
         }).join("");
-        var pctBruta=calc.ganBrutaTotal>0?Math.round(calc.egEmpPag/calc.ganBrutaTotal*100):0;
-        return granNum("Egresos pagados en el mes","$"+f2l(calc.egEmpPag)+" USDT",
-          "Se llevaron el "+pctBruta+"% de la ganancia bruta"+(calc.egEmpPend>0?" · y quedan $"+f2l(calc.egEmpPend)+" USDT pendientes de pagar":""))+
-          (Object.keys(catEmp).length>1?h3("En qué categorías")+tab("",barras):"")+
-          h3("Partida por partida")+
-          tab("<tr><th>Fecha</th><th>Categoría</th><th>En qué se gastó</th><th style='text-align:center'>Pagado</th><th style='text-align:right'>Monto original</th><th style='text-align:right'>Equivale a</th></tr>",
-            egEmpM.slice().sort(function(a,b){return String(a.fecha||a.d||"").localeCompare(String(b.fecha||b.d||""));}).map(function(e){
-              return "<tr><td>"+((e.fecha||e.d)||"")+"</td><td style='color:var(--inf-azul);font-weight:600'>"+(e.categoria||e.cat||"General")+"</td>"+
-                "<td>"+(e.mot||e.desc||e.motivo||"—")+"</td>"+
-                "<td style='text-align:center'>"+(e.pagada?"Sí":"Pendiente")+"</td>"+
-                "<td style='text-align:right;color:var(--inf-tinta2)'>"+((e.mon||"BRL")==="USDT"?"—":(f2l(parseFloat(e.monto)||0)+" "+(e.mon||"BRL")))+"</td>"+
-                "<td style='text-align:right;font-weight:700;color:"+(e.pagada?"var(--inf-resta)":"var(--inf-tinta2)")+"'>$"+f2l(parseFloat(e.usdt)||0)+"</td></tr>";
-            }).join(""),
-            "<tr style='background:var(--inf-suave)'><td colspan='5' style='font-weight:800'>TOTAL PAGADO</td>"+
-            "<td style='text-align:right;font-weight:900;color:var(--inf-resta)'>$"+f2l(calc.egEmpPag)+"</td></tr>"+
-            (calc.egEmpPend>0?"<tr><td colspan='5' style='font-weight:800'>PENDIENTE DE PAGAR</td>"+
-              "<td style='text-align:right;font-weight:900'>$"+f2l(calc.egEmpPend)+"</td></tr>":""));
-      })());
-
-    // ── 9 · LO SUYO ───────────────────────────────────────────────────
-    ap("Lo suyo · sueldo y gastos personales",
+        var dia=function(e){ var p=String(e.d||"").split("/"); return parseInt(p[0],10)||0; };
+        var partidas=egOpPag.slice().sort(function(a,b){return dia(a)-dia(b);}).map(function(e){
+          return "<tr><td>"+_escAud(String(e.d||"").slice(0,5))+"</td>"+
+            "<td>"+_escAud(e.mot||"—")+(e.cuentaId?" <span style='font-size:10px;color:var(--inf-tinta2)'>· "+_escAud(nombreCuentaEg(e.cuentaId))+"</span>":"")+"</td>"+
+            "<td style='text-align:right;white-space:nowrap'>"+nat(parseFloat(e.monto)||0,e.mon||"BRL")+"</td>"+
+            "<td style='text-align:right;font-weight:700;color:var(--inf-resta)'>$"+f2l(parseFloat(e.usdt)||0)+"</td></tr>";
+        }).join("");
+        // Lo que salió del banco y NO es gasto del mes: mercancía y ajustes de
+        // saldo (ARREGLOS 150 y 156). Se dice, no suma.
+        var fuera=egEmpM.filter(function(e){return e.pagada && egOpPag.indexOf(e)<0;});
+        var fueraU=Math.round(fuera.reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0)*100)/100;
+        var fueraMon={}; fuera.forEach(function(e){ var m=e.mon||"BRL"; fueraMon[m]=(fueraMon[m]||0)+(parseFloat(e.monto)||0); });
+        return granNum("Egresos de la empresa",usd(calc.egEmpPag),egOpPag.length+" gasto"+(egOpPag.length===1?"":"s")+" · se llevaron el "+pctBruta+"% de lo ganado")+
+          (barras?tab("",barras):"")+
+          (partidas?blq("Gasto por gasto",
+            tab("<tr><th>Fecha</th><th>En qué</th><th style='text-align:right'>Monto</th><th style='text-align:right'>USDT</th></tr>",partidas,
+              fTot("Total",usd(calc.egEmpPag),3))):"")+
+          (fuera.length?nota("Pagaste además <b>"+Object.keys(fueraMon).map(function(m){return nat(fueraMon[m],m);}).join(" · ")+"</b> ($"+f2l(fueraU)+") de mercancía y ajustes de saldo. <b>No es gasto del mes</b>: la mercancía es inversión y ya está dentro de \"Tienes\"."):"")+
+          (calc.egEmpPend>0.009?nota("Quedan <b>$"+f2l(calc.egEmpPend)+"</b> de egresos de la empresa por pagar."):"");
+      })()+
+      // Socios: lo que le toca a cada uno, lo que ya se le pagó este mes y lo
+      // que falta. El informe viejo decía "apartar $9,88" de una parte que ya
+      // estaba pagada entera (1,51 + 3,10 + 5,27): no restaba los pagos.
       (function(){
-        var pagadosPer=egPerM.filter(function(e){return e.pagada;});
-        var totalGastadoReal=Math.round(pagadosPer.reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0)*100)/100;
-        var catPer={};
-        pagadosPer.forEach(function(e){ var c=e.categoria||e.cat||"General"; catPer[c]=(catPer[c]||0)+(parseFloat(e.usdt)||0); });
-        var barras=Object.keys(catPer).sort(function(a,b){return catPer[b]-catPer[a];}).map(function(c){
-          var pct=totalGastadoReal>0?Math.round(catPer[c]/totalGastadoReal*100):0;
-          return "<tr><td style='font-size:12px'>"+c+"</td>"+
-            "<td><div style='background:var(--inf-suave);border:1px solid var(--inf-linea);border-radius:4px;height:11px;width:140px;display:inline-block;vertical-align:middle'><div style='background:var(--inf-azul);border-radius:4px;height:100%;width:"+pct+"%'></div></div></td>"+
-            "<td style='text-align:right;font-weight:700'>$"+f2l(catPer[c])+"</td>"+
-            "<td style='color:var(--inf-tinta2);font-size:10.5px;text-align:right'>"+pct+"%</td></tr>";
-        }).join("");
-        return granNum(calc.disponiblePer>=0?"Lo que puede gastar hoy":"Lo que se ha pasado",
-          (calc.disponiblePer<0?"−$":"$")+f2l(Math.abs(calc.disponiblePer))+" USDT",
-          "Acumulado de meses ya cerrados $"+f2l(calc.saldoPersonalAcumuladoPrevio)+" · gastado desde la empresa este mes $"+f2l(calc.egPerPag))+
-          tab("<tr><th>Concepto</th><th style='text-align:right'>Monto</th></tr>",
-            row("Acumulado de meses ya cerrados",calc.saldoPersonalAcumuladoPrevio,"var(--inf-tinta)")+
-            row("− Gastos personales pagados con fondos de la empresa",calc.egPerPag,"var(--inf-resta)")+
-            "<tr style='background:var(--inf-suave)'><td style='font-size:12px;font-weight:800'>= DISPONIBLE PARA GASTAR HOY</td>"+
-            "<td style='text-align:right;font-size:14px;font-weight:900;color:"+(calc.disponiblePer>=0?"var(--inf-azul)":"var(--inf-resta)")+"'>"+(calc.disponiblePer<0?"−":"")+"$"+f2l(Math.abs(calc.disponiblePer))+" USDT</td></tr>"+
-            "<tr><td colspan='2' style='font-size:10.5px;color:var(--inf-tinta2)'>Sueldo de este mes ("+calc.pctSueldo+"% de la utilidad): $"+f2(calc.sueldoAcumulando)+" — se acumula y no es gastable hasta cerrar el mes</td></tr>")+
-          (Object.keys(catPer).length>1?h3("En qué se gastó")+tab("",barras):"")+
-          (pagadosPer.length?
-            h3("Gasto por gasto")+
-            tab("<tr><th>Fecha</th><th>Categoría</th><th>En qué se gastó</th><th style='text-align:right'>Monto original</th><th style='text-align:right'>Equivale a</th></tr>",
-              pagadosPer.map(function(e){
-                return "<tr><td>"+((e.fecha||e.d)||"")+"</td><td style='font-weight:600'>"+(e.categoria||e.cat||"General")+"</td>"+
-                  "<td>"+(e.mot||e.desc||e.motivo||"Sin descripción")+"</td>"+
-                  "<td style='text-align:right;color:var(--inf-tinta2)'>"+((e.mon||"BRL")==="USDT"?"—":(f2l(parseFloat(e.monto)||0)+" "+(e.mon||"BRL")))+"</td>"+
-                  "<td style='text-align:right;color:var(--inf-resta);font-weight:700'>$"+f2l(parseFloat(e.usdt)||0)+"</td></tr>";
-              }).join(""),
-              "<tr style='background:var(--inf-suave)'><td colspan='4' style='font-weight:800'>TOTAL GASTADO</td>"+
-              "<td style='text-align:right;font-weight:900;color:var(--inf-resta)'>$"+f2l(totalGastadoReal)+"</td></tr>")+
-            nota("De esos $"+f2l(totalGastadoReal)+" USDT, <b>$"+f2l(calc.egPerPag)+" USDT</b> salieron de fondos de la empresa; el resto se pagó desde una cuenta personal y no cuenta contra el disponible."):"");
-      })());
+        var pagadoA=function(id){ return Math.round(pagosMes.filter(function(p){return String(p.socioId)===String(id);})
+          .reduce(function(a,p){return a+(parseFloat(p.monto)||0);},0)*100)/100; };
+        var socEE=((S.config&&S.config.socios)||[]).find(function(s){return s.esEEUU;});
+        var filas=[];
+        if(Math.abs(calc.ganEEBruta)>0.009||Math.abs(calc.deudasSocioEE)>0.009||Math.abs(calc.socioFinalEE)>0.009)
+          filas.push({nom:calc.socioNombreEE,rutas:"EE.UU.",gan:calc.ganEEBruta,parte:calc.socioFinalEE,pag:socEE?pagadoA(socEE.id):0});
+        (calc.comisionesSocios||[]).forEach(function(s){
+          if(Math.abs(s.ganRutas)<0.009&&Math.abs(s.monto)<0.009&&!pagadoA(s.id)) return;
+          filas.push({nom:s.nombre,rutas:s.rutas.join(", "),gan:s.ganRutas,parte:Math.round((s.monto-(s.deudas||0))*100)/100,pag:pagadoA(s.id)});
+        });
+        if(!filas.length) return "";
+        return blq("Socios",
+          tab("<tr><th>Socio</th><th style='text-align:right'>Ganó su ruta</th><th style='text-align:right'>Su parte</th><th style='text-align:right'>Pagado</th><th style='text-align:right'>Falta</th></tr>",
+            filas.map(function(f){
+              var falta=Math.round((f.parte-f.pag)*100)/100;
+              return "<tr><td style='font-weight:700'>"+_escAud(f.nom)+sub(_escAud(f.rutas))+"</td>"+
+                "<td style='text-align:right'>"+usd(f.gan)+"</td><td style='text-align:right'>"+usd(f.parte)+"</td>"+
+                "<td style='text-align:right'>"+usd(f.pag)+"</td>"+
+                "<td style='text-align:right;font-weight:800;color:"+(falta>0.009?"var(--inf-resta)":"var(--inf-azul)")+"'>"+
+                  (f.parte<0?"te debe $"+f2l(-f.parte):falta<-0.009?"pagado de más $"+f2l(-falta):usd(Math.max(0,falta)))+"</td></tr>";
+            }).join("")));
+      })()+
+      blq("Tu sueldo y lo personal",
+      tab("",
+        fila2("Sueldo de este mes ("+calc.pctSueldo+"% de la utilidad)",usd(calc.sueldoAcumulando),null,"se puede gastar al cerrar el mes")+
+        fila2(calc.disponiblePer>=0?"Disponible hoy, de meses cerrados":"Te pasaste de lo acumulado",usd(calc.disponiblePer),calc.disponiblePer<0?"var(--inf-resta)":null)+
+        (function(){
+          var pag=egPerM.filter(function(e){return e.pagada;});
+          var tot=Math.round(pag.reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0)*100)/100;
+          return pag.length?fila2("Gastos personales del mes",usd(tot),null,
+            calc.egPerPag>0.009?"$"+f2l(calc.egPerPag)+" salieron de la empresa":"todos desde tus cuentas 💜, no tocan la empresa"):"";
+        })())));
 
-    // ── 10 · SOCIOS ───────────────────────────────────────────────────
-    // ARREGLO 58: sin ganancia de sus rutas, sin deuda viva y sin pagos, el
-    // apartado entero sobra: era una tabla de ceros en un papel que sale
-    // fuera. Si algo de eso existe, vuelve solo.
-    if(Math.abs(calc.ganEEBruta)>0.009 || Math.abs(calc.deudasSocioEE)>0.009 ||
-       Math.abs(calc.socioFinalEE)>0.009 || calc.comisionesSocios.length || pagosMes.length){
-      ap("Socios · liquidación del mes",
-        tab("<tr><th>Socio</th><th>Rutas</th><th style='text-align:right'>Ganancia de sus rutas</th><th style='text-align:right'>Su parte</th><th style='text-align:right'>Deudas personales</th><th style='text-align:right'>Total a pagarle</th></tr>",
-          "<tr><td style='font-weight:700'>"+calc.socioNombreEE+"</td><td>EE.UU.</td>"+
-          "<td style='text-align:right'>$"+f2l(calc.ganEEBruta)+(calc.gasEEUU>0?"<div style='font-size:10px;color:var(--inf-tinta2)'>−$"+f2l(calc.gasEEUU)+" de gastos</div>":"")+"</td>"+
-          "<td style='text-align:right;font-weight:700'>$"+f2l(calc.socioParte)+"</td>"+
-          "<td style='text-align:right;color:var(--inf-resta)'>"+(calc.deudasSocioEE>0?"−$"+f2l(calc.deudasSocioEE):"—")+"</td>"+
-          "<td style='text-align:right;font-weight:900;color:"+(calc.socioFinalEE<0?"var(--inf-resta)":"var(--inf-azul)")+"'>"+(calc.socioFinalEE<0?"Debe $"+f2l(Math.abs(calc.socioFinalEE)):"$"+f2l(calc.socioFinalEE))+"</td></tr>"+
-          calc.comisionesSocios.map(function(s){
-            var fS=Math.round((s.monto-(s.deudas||0))*100)/100;
-            return "<tr><td style='font-weight:700'>"+_escAud(s.nombre)+"</td><td>"+s.rutas.join(", ")+"</td>"+
-              "<td style='text-align:right'>$"+f2l(s.ganRutas)+"</td>"+
-              "<td style='text-align:right;font-weight:700'>$"+f2l(s.monto)+"</td>"+
-              "<td style='text-align:center'>—</td>"+
-              "<td style='text-align:right;font-weight:900;color:"+(fS<0?"var(--inf-resta)":"var(--inf-azul)")+"'>"+(fS<0?"Debe $"+f2l(Math.abs(fS)):"$"+f2l(fS))+"</td></tr>";
-          }).join(""))+
-        (pagosMes.length?
-          h3("Pagos a socios registrados este mes")+
-          tab("<tr><th>Fecha</th><th>Socio</th><th style='text-align:right'>Monto</th></tr>",
-            pagosMes.map(function(p){
-              return "<tr><td>"+p.fecha+"</td><td style='font-weight:600'>"+p.socioNombre+"</td>"+
-                "<td style='text-align:right;font-weight:700'>$"+f2l(p.monto)+"</td></tr>";
-            }).join("")):"")+
-        (calc.socioFinalEE<0?nota("<b>"+calc.socioNombreEE+" tiene deuda con la empresa</b> por $"+f2l(Math.abs(calc.socioFinalEE))+" USDT: sus gastos superaron su ganancia, así que este mes no se le paga."):""));
-    }
-
-    // ── 11 · QUE HAY QUE APARTAR ──────────────────────────────────────
-    (function(){
-      var filas=[];
-      if(calc.socioFinalEE>0.009) filas.push(["Pagar a "+calc.socioNombreEE,calc.socioFinalEE]);
-      if(calc.totalCom>0)         filas.push(["Pagar a los otros socios",calc.totalCom]);
-      if(calc.egEmpPend>0)        filas.push(["Egresos de la empresa pendientes de pago",calc.egEmpPend]);
-      // Apartar un numero negativo no significa nada: si el socio debe a la
-      // empresa eso es un cobro, no algo que apartar (por eso solo entra
-      // cuando es positivo).
-      var total=filas.reduce(function(a,x){return a+x[1];},0);
-      if(!filas.length) return;
-      ap("Qué hay que apartar para el próximo mes",
-        granNum("Total a apartar","$"+f2l(Math.round(total*100)/100)+" USDT",
-          "Son compromisos ya devengados: no están pagados, pero el dinero no es libre.")+
-        tab("<tr><th>Qué hay que pagar</th><th style='text-align:right'>Cuánto</th></tr>",
-          filas.map(function(x){
-            return "<tr><td style='font-size:12px'>"+x[0]+"</td>"+
-              "<td style='text-align:right;font-size:13px;font-weight:700'>$"+f2l(x[1])+"</td></tr>";
-          }).join(""),
-          "<tr style='background:var(--inf-suave)'><td style='font-weight:800'>TOTAL A APARTAR</td>"+
-          "<td style='text-align:right;font-weight:900;color:var(--inf-azul)'>$"+f2l(Math.round(total*100)/100)+" USDT</td></tr>"));
-    })();
-
-    // ── 12 · HOJA PARA EL CONTADOR ────────────────────────────────────
-    // ARREGLO 54/59: lo que el necesita para la declaracion, y nada mas. Las
-    // reglas estan en resumenContador(); aqui solo se dibuja.
+    // ── HOJA 5 · EL CONTADOR ────────────────────────────────────────────
+    // ARREGLO 273: sin la línea "Resultado del mes". Restaba TODOS los egresos
+    // en reales de la ganancia de lo que entró en reales —dos cosas que no se
+    // corresponden— y en noviembre decía "−1.546,63" con la hoja 1 diciendo que
+    // el mes ganó. Y la mercancía ya no va entre los egresos (ARREGLO 150): sale
+    // aparte en las salidas, que es lo que de verdad salió del banco.
     ap("Hoja para el contador",(function(){
       var rc=resumenContador(mesKey);
       function brl(v){ return "R$ "+f2l(v); }
@@ -30403,81 +30308,55 @@ function generarInformePDF(mesKey){
           "<div style='font-size:13px;font-weight:800;color:var(--inf-azul)'>"+EMPRESA_RAZON+"</div>"+
           "<div style='font-size:11px;color:var(--inf-tinta2);margin-top:2px'>CNPJ "+EMPRESA_CNPJ+" · Período: "+rc.mesLabel+"</div>"+
         "</div>"+
-        nota("Solo lo que entró <b>en reales</b> y la ganancia que dejó. Cada operación convertida con <b>su propia tasa de compra</b>, no con una tasa única del mes.")+
-        tab("<tr><th>Concepto</th><th style='text-align:right'>Monto</th></tr>",
+        tab("<tr><th>Lo que entró en reales</th><th style='text-align:right'>Monto</th></tr>",
           "<tr><td>Operaciones que entraron en reales</td><td style='text-align:right;font-weight:700'>"+rc.operaciones+"</td></tr>"+
           "<tr><td>Entró en las cuentas</td><td style='text-align:right;font-weight:700'>"+brl(rc.entroReales)+"</td></tr>"+
-          "<tr><td style='font-weight:700'>Ganancia de esas operaciones</td><td style='text-align:right;font-weight:800'>"+brl(rc.ganReales)+"</td></tr>"+
-          "<tr><td style='color:var(--inf-resta)'>(−) Egresos de la empresa pagados en reales</td><td style='text-align:right;font-weight:700;color:var(--inf-resta)'>"+brl(rc.egresosRealesTotal)+"</td></tr>"+
-          "<tr style='background:var(--inf-suave)'><td style='font-weight:800'>= Resultado del mes</td>"+
-          "<td style='text-align:right;font-weight:900;color:"+(rc.resultadoReales>=0?"var(--inf-azul)":"var(--inf-resta)")+"'>"+brl(rc.resultadoReales)+"</td></tr>")+
+          "<tr><td>Ganancia de esas operaciones"+sub("cada una con su propia tasa")+"</td><td style='text-align:right;font-weight:800'>"+brl(rc.ganReales)+"</td></tr>"+
+          "<tr><td>Egresos de la empresa pagados en reales"+sub("sin las parcelas de mercancía")+"</td><td style='text-align:right;font-weight:700'>"+brl(rc.egresosRealesTotal)+"</td></tr>")+
         (rc.sinTasa>0?nota(rc.sinTasa+" operación(es) sin tasa de compra guardada: su ganancia no se pudo pasar a reales y no está en el total."):"")+
-        (rc.resultadoReales<0?nota("Este mes los egresos en reales fueron mayores que la ganancia de la ruta. No es un error del sistema: es lo que pasó."):"")+
-        h3("Por destino")+
-        tab("<tr><th>Destino</th><th style='text-align:center'>Ops</th><th style='text-align:right'>Entró</th><th style='text-align:right'>Ganancia</th></tr>",
-          rc.porDestino.map(function(d){
-            return "<tr><td>"+d.dest+"</td><td style='text-align:center'>"+d.n+"</td>"+
-              "<td style='text-align:right'>"+brl(d.entro)+"</td>"+
-              "<td style='text-align:right;font-weight:700'>"+brl(d.ganReales)+"</td></tr>";
-          }).join(""))+
-        h3("En qué cuenta entró")+
-        tab("<tr><th>Cuenta</th><th style='text-align:center'>Ops</th><th style='text-align:right'>Entró</th></tr>",
-          rc.porCuenta.map(function(c){
-            return "<tr><td>"+_escAud(c.nombre)+"</td><td style='text-align:center'>"+c.n+"</td>"+
-              "<td style='text-align:right;font-weight:700'>"+brl(c.entro)+"</td></tr>";
-          }).join(""))+
-        h3("Salidas de las cuentas en reales · "+brl(rc.salidasTotal))+
-        tab("<tr><th>En qué se fue</th><th style='text-align:right'>Monto</th></tr>",
-          rc.salidas.map(function(x){
+        "<div style='display:grid;grid-template-columns:1fr 1fr;gap:14px'>"+
+          "<div>"+h3("Por destino")+
+          tab("<tr><th>Destino</th><th style='text-align:right'>Ops</th><th style='text-align:right'>Entró</th><th style='text-align:right'>Ganancia</th></tr>",
+            rc.porDestino.map(function(d){
+              return "<tr><td>"+_escAud(d.dest)+"</td><td style='text-align:right'>"+d.n+"</td><td style='text-align:right'>"+brl(d.entro)+"</td>"+
+                "<td style='text-align:right;font-weight:700'>"+brl(d.ganReales)+"</td></tr>";
+            }).join(""))+"</div>"+
+          "<div>"+h3("En qué cuenta entró")+
+          tab("<tr><th>Cuenta</th><th style='text-align:right'>Ops</th><th style='text-align:right'>Entró</th></tr>",
+            rc.porCuenta.map(function(c){
+              return "<tr><td>"+_escAud(c.nombre)+"</td><td style='text-align:right'>"+c.n+"</td><td style='text-align:right;font-weight:700'>"+brl(c.entro)+"</td></tr>";
+            }).join(""))+"</div>"+
+        "</div>"+
+        blq("Salidas de las cuentas en reales",
+        tab("",rc.salidas.map(function(x){
             return "<tr><td>"+_escAud(x.concepto)+"</td><td style='text-align:right'>"+brl(x.monto)+"</td></tr>";
-          }).join(""))+
-        h3("Egresos de la empresa, partida por partida")+
+          }).join(""),
+          fTot("Total",brl(rc.salidasTotal))))+
+        blq("Egresos de la empresa, partida por partida",
         (rc.egresosReales.length?
-          tab("<tr><th>Fecha</th><th>Categoría</th><th>En qué se gastó</th><th>Cuenta</th><th style='text-align:right'>Monto</th></tr>",
+          tab("<tr><th>Fecha</th><th>En qué se gastó</th><th>Cuenta</th><th style='text-align:right'>Monto</th></tr>",
             rc.egresosReales.map(function(e){
-              return "<tr><td>"+ds(_isoDeDDMMAA(e.fecha))+"</td><td>"+_escAud(e.cat)+"</td><td>"+_escAud(e.mot)+"</td>"+
-                "<td>"+e.cuenta+"</td><td style='text-align:right;font-weight:700'>"+brl(e.monto)+"</td></tr>";
+              return "<tr><td style='white-space:nowrap'>"+ds(_isoDeDDMMAA(e.fecha))+"</td><td>"+_escAud(e.mot)+sub(_escAud(e.cat))+"</td>"+
+                "<td>"+_escAud(e.cuenta)+"</td><td style='text-align:right;font-weight:700;white-space:nowrap'>"+brl(e.monto)+"</td></tr>";
             }).join(""),
-            "<tr style='background:var(--inf-suave)'><td colspan='4' style='font-weight:800;text-align:right'>Total en reales</td>"+
-            "<td style='text-align:right;font-weight:900'>"+brl(rc.egresosRealesTotal)+"</td></tr>")
-          :"<div style='font-size:11px;color:var(--inf-tinta2)'>Ningún egreso pagado en reales este mes.</div>")+
+            fTot("Total en reales",brl(rc.egresosRealesTotal),3))
+          :"<div style='font-size:11px;color:var(--inf-tinta2)'>Ningún egreso pagado en reales este mes.</div>"))+
         (rc.egresosOtras.length?
-          nota("<b>Pagados en otra moneda</b> (no entran en el resultado en reales):<br>"+
-            rc.egresosOtras.map(function(e){return "· "+ds(_isoDeDDMMAA(e.fecha))+" — "+_escAud(e.mot)+" — "+f2l(e.monto)+" "+e.mon+" ("+e.cuenta+")";}).join("<br>")):"");
+          nota("<b>Pagados en otra moneda</b> (no entran en el total en reales):<br>"+
+            rc.egresosOtras.map(function(e){return "· "+ds(_isoDeDDMMAA(e.fecha))+" — "+_escAud(e.mot)+" — "+nat(e.monto,e.mon)+" ("+_escAud(e.cuenta)+")";}).join("<br>")):"");
     })());
 
-    // ── LA PORTADA Y EL INDICE ────────────────────────────────────────
-    // "cada hoja tenga su titulo, a que corresponde cada hoja": el indice es
-    // lo que convierte eso en algo que se puede usar. Sale de la MISMA lista
-    // que se dibuja, asi que no puede quedar desfasado.
+    // ── LA PORTADA ES LA HOJA 1 ─────────────────────────────────────────
     var portada=
-      "<div style='background:var(--inf-suave);border:1px solid var(--inf-linea);border-radius:8px;padding:8px 12px;margin-bottom:16px;font-size:11px;color:var(--inf-tinta)'>"+
-        "Este PDF es una <b>foto del momento en que se generó</b>. Cualquier cambio posterior (deudas, tasas, pagos) requiere volver a generarlo."+
+      "<div style='background:var(--inf-suave);border:1px solid var(--inf-linea);border-radius:8px;padding:7px 12px;margin-bottom:12px;font-size:10.5px;color:var(--inf-tinta)'>"+
+        "Foto del momento en que se generó: lo que cambie después (deudas, tasas, pagos) pide generarlo otra vez."+
         "<span style='float:right;color:var(--inf-tinta2);font-size:10px'>"+APP_VERSION+"</span></div>"+
-      "<div style='display:flex;gap:10px;margin-bottom:16px'>"+
-        [["Capital de la empresa",cap?usd(cap.total):"—"],
-         ["Quedó este mes",usd(netoEmpresa)],
-         ["Operaciones",String(calc.ops)]].map(function(k){
-          return "<div style='flex:1;border:1.5px solid var(--inf-azul);border-radius:10px;padding:11px 12px'>"+
-            "<div style='font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--inf-tinta2)'>"+k[0]+"</div>"+
-            "<div style='font-size:19px;font-weight:900;color:var(--inf-azul);margin-top:2px'>"+k[1]+"</div></div>";
-        }).join("")+
-      "</div>"+
-      "<div style='border:1px solid var(--inf-linea);border-radius:10px;overflow:hidden;margin-bottom:8px'>"+
-        "<div style='background:var(--inf-cabecera);padding:9px 14px;font-size:11px;font-weight:800;text-transform:uppercase;letter-spacing:.07em;color:var(--inf-azul);border-bottom:1px solid var(--inf-lineaFuerte)'>Qué hay en este informe · "+apartados.length+" apartados</div>"+
-        apartados.map(function(s,i){
-          return "<div style='display:flex;gap:10px;padding:7px 14px;font-size:12px;border-bottom:"+(i<apartados.length-1?"1px solid var(--inf-linea)":"none")+"'>"+
-            "<span style='font-weight:800;color:var(--inf-azul);min-width:18px'>"+(i+1)+"</span>"+
-            "<span>"+s.t+"</span></div>";
-        }).join("")+
-      "</div>"+
-      "<div style='font-size:10.5px;color:var(--inf-tinta2)'>Cada apartado empieza en una hoja nueva. Si ocupa más de una, la siguiente repite su título con <b>(continúa)</b>.</div>";
+      "<h2 style='margin-top:0'>El mes en una hoja</h2>"+hoja1+
+      "<div style='margin-top:12px;font-size:10.5px;color:var(--inf-tinta2)'>Todo en USDT salvo que diga otra moneda; cada moneda se convierte con su tasa de referencia. Siguen: "+
+        apartados.map(function(s,i){return (i+2)+" · "+s.t;}).join(" · ")+".</div>";
 
-    // Cada apartado va en su propio .inf-sec con su <h2>: _paginarInforme()
-    // los busca por esa clase para arrancarlos arriba de una hoja y para
-    // repetir el titulo cuando uno se parte.
-    return portada+apartados.map(function(s,i){
-      return "<div class='inf-sec'><h2>"+(i+1)+" · "+s.t+"</h2>"+s.h+"</div>";
+    return "<div id='infPortada'>"+portada+"</div>"+apartados.map(function(s,i){
+      return "<div class='inf-sec'><h2>"+(i+2)+" · "+s.t+"</h2>"+s.h+"</div>";
     }).join("");
   }())+
   "</div>"+ // cierra .cuerpo
@@ -43546,10 +43425,16 @@ function detalleMes(mesKey){
       entro:parseFloat(x.am)||0, monEntro:x.orig||"", entrego:parseFloat(x.cant)||0, monEntrego:x.dest||"",
       cuenta:nom(x.cuentaBanco), ganUsdt:parseFloat(x.pr)||0, tc:parseFloat(x.tc)||0});
   });
+  // ARREGLO 273: un lote, una fila. Un lote puede estar en las DOS listas
+  // —vivo y archivado— con el mismo id (lo que se está persiguiendo aparte), y
+  // el informe de noviembre sacaba tres ventas dos veces. Aquí no se arregla la
+  // causa: solo se deja de contar dos veces lo que es uno.
+  var _vistos={};
   (S.inventarioUsdt||[]).concat(S.inventarioUsdt_cerrado||[]).forEach(function(l){
+    if(l.id!==undefined){ if(_vistos[l.id]) return; _vistos[l.id]=1; }
     if(_isoDeLote(l).slice(0,7)!==mk) return;
     if(l.plataforma==="Remesa"||l.origenRemesa||l._aperturaBRL||_loteDeTraspaso(l)) return;   // no es una operación suya: la creó una remesa
-    d.usdt.push({fecha:_fechaLoteLegible(l.fecha), tipo:l.tipo, moneda:l.moneda||"",
+    d.usdt.push({fecha:_fechaLoteLegible(l.fecha), iso:_isoDeLote(l), tipo:l.tipo, moneda:l.moneda||"",
       montOrigen:parseFloat(l.montOrigen)||0, usdt:parseFloat(l.usdt)||0, bs:parseFloat(l.bs)||0,
       tasa:_tasaEfectivaLote(l)||0, cuenta:nom(l.tipo==="compra"?l.cuentaOrigenId:l.cuentaId)});
   });
@@ -43623,14 +43508,18 @@ function resumenContador(mesKey){
   // Compras de USDT: abiertas Y cerradas. Solo miraba las abiertas, así que en
   // un mes ya cerrado desaparecían todas — medido: agosto enseñaba R$0 de
   // R$11.763,96, y el extracto del banco no cuadraba nunca.
+  var _vistosC={};   // ARREGLO 273: un lote, una vez (ver detalleMes)
   (S.inventarioUsdt||[]).concat(S.inventarioUsdt_cerrado||[]).forEach(function(l){
     if(l.tipo!=="compra") return;
+    if(l.id!==undefined){ if(_vistosC[l.id]) return; _vistosC[l.id]=1; }
     if(_isoDeLote(l).slice(0,7)!==mk) return;
     if(esBRL(l.cuentaOrigenId)) sumSal("Compra de USDT", parseFloat(l.montOrigen)||0);
   });
   (S.egresos||[]).concat(S.egresos_personales||[]).forEach(function(e){
     if(!e.pagada || _mesDeFecha(e.fp||e.d)!==mk) return;
-    if(esBRL(e.cuentaId)) sumSal(e.tipo==="personal"?"Gastos personales":"Egresos de la empresa", parseFloat(e.monto)||0);
+    // ARREGLO 273: la mercancía salió del banco, pero no es gasto (ARREGLO
+    // 150): va con su nombre, para que la salida total siga siendo la misma.
+    if(esBRL(e.cuentaId)) sumSal(e.tipo==="personal"?"Gastos personales":e.fromArticulo?"Parcelas de mercancía":"Egresos de la empresa", parseFloat(e.monto)||0);
   });
   (S.prestamos||[]).forEach(function(pr){
     if(esBRL(pr.cuentaId) && _mesDeFecha(pr.d)===mk) sumSal("Préstamos entregados", parseFloat(pr.monto)||0);
@@ -43650,6 +43539,9 @@ function resumenContador(mesKey){
   // ── 3. Los egresos, partida por partida ──
   (S.egresos||[]).forEach(function(e){
     if(!e.pagada || _mesDeFecha(e.fp||e.d)!==mk) return;
+    // ARREGLO 273: la mercancía no es un egreso (ARREGLO 150). Contada aquí, la
+    // hoja del contador restaba R$ 531,28 de parcelas como gasto en noviembre.
+    if(e.fromArticulo) return;
     var fila={fecha:e.fp||e.d, cat:e.cat||"", mot:e.mot||"", monto:parseFloat(e.monto)||0,
               mon:e.mon||"USDT", usdt:parseFloat(e.usdt)||0, cuenta:nom(e.cuentaId)};
     if(fila.mon==="BRL"){ r.egresosReales.push(fila); r.egresosRealesTotal+=fila.monto; }

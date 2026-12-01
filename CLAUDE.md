@@ -752,6 +752,55 @@ nada este mes, ARREGLO 58).
 anteponerle el `$` escribía **`$-73,26`**, que se lee como un precio raro en vez
 de como una pérdida. Está en `usd()`.
 
+### Cinco temas, no veintiuna hojas (ARREGLO 273)
+
+Sus palabras del 30/11 con el PDF de noviembre: *"sigue sin gustarme hasta ni yo
+que soy la creadora de mi app me gusta ni lo entiendo"*. Eran 21 hojas y 12 eran
+listas crudas (77 compras/ventas de USDT, 75 traspasos, 76 clientes). Lo leen
+ella y Julio, y el desglose operación por operación *"por el momento no lo
+necesito"*. Eligió una maqueta:
+
+```
+1 · el mes en una hoja (portada)   tienes · ganaste · gastaste · quedó,
+                                   de dónde salió la ganancia, la cascada
+                                   hasta lo que quedó, dónde está el dinero
+2 · tu dinero                      por moneda, cada cuenta, remesas y
+                                   préstamos que te deben (lado a lado)
+3 · remesas y USDT                 rutas, compras/ventas POR SEMANA,
+                                   10 clientes + "otros N"
+4 · en qué se fue                  egresos, socios, sueldo y lo personal
+5 · el contador
+```
+
+- **La hoja 1 es la portada, no un apartado.** `_paginarInforme()` pone cada
+  `.inf-sec` arriba de una hoja y deja la portada sola en la 1, así que el resumen
+  va dentro de ella. Tiene filas acotadas: cabe siempre (medido: termina en 1.045
+  de 1.112 px).
+- **Las fuentes suman la bruta por construcción**: remesas = bruta − mercancía −
+  intereses. Con una suma propia, un mes cerrado con su bruta congelada no
+  cuadraría con su total.
+- **Préstamos a CAPITAL, por `_pendientePrestamo()`**, la misma puerta que
+  `capitalRealTotal()`. La hoja de préstamos sumaba capital + interés: $463,74
+  contra $437,77 en la portada (ARREGLO 71).
+- **Un lote, una fila.** `detalleMes()` y `resumenContador()` cuentan cada id una
+  vez: un lote vivo y archivado a la vez sacaba tres ventas repetidas. No arregla
+  la causa (pendiente aparte): deja de contarla dos veces.
+- **El contador sin la mercancía entre los egresos** (ARREGLO 150) —sale con su
+  nombre en las salidas— y **sin "Resultado del mes"**, que restaba todos los
+  egresos en reales a la ganancia de lo que entró en reales: dos cosas que no se
+  corresponden, y decía −1.546 con la portada diciendo que el mes ganó. La
+  pestaña Contador de la app también deja de contar la mercancía.
+- **Socios: parte, pagado y lo que FALTA.** El apartado "qué hay que apartar"
+  pedía apartar una parte ya pagada entera.
+- **Un subtítulo viaja con su tabla** (`blq`, `.inf-blq`): suelto se quedaba al
+  pie de una hoja con la tabla en la siguiente.
+- **Barras con ancho en píxeles**: con un % dentro de un inline-block salían
+  vacías en el PDF.
+
+Medido con su export por el camino real (`_pdfInforme` con html2canvas 1.4.1 y un
+jsPDF que anota): **19 hojas → 6**, idénticas a 412 y 1.280 px salvo el segundo
+de "Generado". Capital, conciliación y utilidad sin un céntimo de diferencia.
+
 ### Hoja por hoja, y por eso 302 puntos por pulgada (ARREGLO 88)
 
 Sus palabras: *"¿por qué el PDF sale pixelado? no se ve nítido"*. Porque **no es
