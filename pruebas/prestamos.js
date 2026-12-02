@@ -15923,5 +15923,65 @@ console.log("\nARREGLO 271 · el precio de una mercancía prestada se corrige de
   ok(/📦 Editar precio/.test(sacarFuncion("editarVentaArt")), "Mercancía dice dónde está el botón");
 }
 
+// ── ARREGLO 274 · resumen de lo que debe, para mandárselo al cliente ──
+console.log("\nARREGLO 274 · el resumen de lo que debe un cliente, en la moneda en que paga");
+{
+  const fns=["_rsmPrOp","_nombrePrResumen","_rsmTasa","_rsmInv","_rsmTasaTxt","_rsmConv","_rsmFmt","_resumenDeudaPr",
+    "_rsmTotTxt","_rsmSumaT","_textoResumenDeudaPr","cuotasPendientesDe","_montoACobrar","_pasoRedondeoCobro",
+    "_fMontoCobro","_deudaCubierta","_diasIso","_isoDeDDMMAA","_ddmm","_simMon","_prActivosDeClave"];
+  const src=fns.map(sacarFuncion).join("\n")+"\nvar _SIM_MON={BRL:'R$',USD:'$',USDT:'USDT',VES:'Bs'};";
+  const r2=x=>(Math.round(x*100)/100).toFixed(2).replace(".",",");
+  const mk=(mora)=>{
+    const S={prestamos:[
+      {id:1,desc:"ABEL FLORES",mon:"USDT",monto:199.08,notaDesc:"2DA COMPRA DE RELOJ",estado:"activo",
+       cuotas:[{n:1,iso:"2026-10-05",monto:99.54},{n:2,iso:"2026-11-04",monto:99.54}],abonos:[{monto:192.16}],mora:{cobrada:2.16}},
+      {id:2,desc:"ABEL FLORES",mon:"USD",monto:65,notaDesc:"PAGAR CREDITO DEL BANCO",estado:"activo",cuotas:[{n:1,iso:"2026-11-01",monto:65}],abonos:[]},
+      {id:3,desc:"ABEL FLORES",mon:"BRL",monto:868.59,notaDesc:"",d:"02/11/26",estado:"activo",cuotas:[{n:1,iso:"2026-12-03",monto:868.59}],abonos:[]},
+      {id:4,desc:"OTRO",mon:"BRL",monto:100,estado:"activo",cuotas:[{n:1,iso:"2026-11-01",monto:100}],abonos:[]}]};
+    const tasas={"USDT>BRL":6,"USD>BRL":6,"BRL>USDT":1/6,"USD>USDT":1,"USDT>USD":1,"BRL>USD":1/6};
+    const env={S, td:()=>"2026-12-02", moraPendiente:p=>mora[p.id]||0, _tasaAutoPago:(a,b)=>tasas[a+">"+b]||null,
+      f2:r2, f0:x=>String(Math.round(x)), f4:x=>String(Math.round(x*10000)/10000).replace(".",",")};
+    const n=Object.keys(env);
+    const api=new Function(...n, src+"\nreturn {op:_rsmPrOp, datos:_resumenDeudaPr, texto:_textoResumenDeudaPr};")(...n.map(k=>env[k]));
+    return {S, api};
+  };
+  const C="ABEL FLORES";
+  let {S, api}=mk({1:0.27,2:2.64});
+  let o=api.op(C), d=api.datos(C), t=api.texto(C);
+  ok(d.filas.length===3, "solo los préstamos activos de ese cliente", d.filas.length);
+  ok(d.filas[0].id===2 && d.filas[1].id===1 && d.filas[2].id===3, "lo más atrasado primero");
+  ok(/\*VENCIDO\*[\s\S]*Pagar credito del banco[\s\S]*2da compra de reloj[\s\S]*\*POR VENCER\*[\s\S]*Préstamo del 02\/11/.test(t), "separa vencido y por vencer, con el nombre que ella le puso", t);
+  ok(/cuota 2, venció el 04\/11 \(28 días de atraso\)/.test(t) && /Debes USDT 6,92 \+ recargo por atraso USDT 0,27 = USDT 7,19/.test(t), "dice qué cuota venció, cuándo, y la mora sumada", t);
+  ok(/Total vencido: USDT 7,19 \+ \$ 67,64/.test(t), "cada uno en su moneda: no suma monedas distintas", t);
+  ok(!/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(t), "sin emojis: wa.me los rompe (ARREGLO 267)");
+  // Sin mora en uno: solo el mensaje.
+  o.sinMora["2"]=true; t=api.texto(C);
+  ok(/Pagar credito del banco[^\n]*\n  Debes \$ 65,00\n/.test(t) && /Total vencido: USDT 7,19 \+ \$ 65,00/.test(t), "sin mora en ese préstamo: el mensaje no la cobra", t);
+  ok(S.prestamos[1].mora===undefined && S.prestamos[0].mora.cobrada===2.16, "y no toca la mora guardada en ningún préstamo");
+  // Paga en reales.
+  o.mon="BRL"; t=api.texto(C);
+  ok(/En R\$: R\$ 390/.test(t) && /En R\$: R\$ 44/.test(t) && /Total vencido: R\$ 434\*/.test(t), "en reales: cada línea convertida y redondeada hacia arriba, y el total es su suma", t);
+  ok(/Total de todo: R\$ 1302,59/.test(t.replace(/\./g,"")) , "el total de todo suma lo convertido y lo que ya era en reales", t);
+  ok(/Tasa usada: 1 USDT = 6 R\$ · 1 \$ = 6 R\$|Tasa usada: 1 \$ = 6 R\$ · 1 USDT = 6 R\$/.test(t), "dice a qué tasa convirtió", t);
+  o.tasas["USD"]=5.5; t=api.texto(C);
+  ok(/En R\$: R\$ 358/.test(t), "la tasa escrita por ella manda", t);
+  // Paga en USDT: la tasa se escribe como la dice ella.
+  o.mon="USDT"; o.tasas={}; t=api.texto(C);
+  ok(/1 USDT = 6 R\$/.test(t) && !/1 R\$ = 0/.test(t), "la tasa sale como 1 USDT = 6 R$, nunca 1 R$ = 0,17 USDT", t);
+  // Fuera del mensaje.
+  o.excl["3"]=true; t=api.texto(C);
+  ok(!/POR VENCER/.test(t) && !/Préstamo del 02\/11/.test(t), "un préstamo fuera del mensaje no sale ni suma", t);
+  // Sin tasa: la línea se queda en su moneda y no se esconde.
+  ({S, api}=mk({})); o=api.op(C); o.mon="VES"; d=api.datos(C);
+  ok(d.faltaTasa.length===3 && /USDT 6,92/.test(api.texto(C)), "sin tasa, cada línea se queda en su moneda", d.faltaTasa);
+  // La pantalla.
+  const pant=["_htmlResumenDeudaIn","_htmlRsmFilas","_rsmPrAbrir","_rsmPrMon","_rsmPrToggle","_rsmPrTasa","_rsmPrEdita","_rsmPrRehacer"].map(sacarFuncion).join("\n");
+  ok(!/\bR\(\)/.test(sinComentarios(pant)), "ningún botón del resumen llama a R() (ARREGLO 32)");
+  ok(/<textarea id='rsm-txt'[^>]*data-sin-mayusculas='1'/.test(HTML), "el texto no se pasa a MAYÚSCULAS al teclear");
+  ok(/\(gA\?_htmlResumenDeudaPr\(clave\):""\)/.test(HTML), "el resumen sale en la ficha del cliente con préstamos activos");
+  ok(/if\(o\.texto===null\|\|o\.texto===undefined\)\{\s*var t=document\.getElementById\("rsm-txt"\)/.test(sacarFuncion("_rsmPrTasa")), "lo que ella editó no lo pisa la tasa");
+  ok(!/creditCuentaRep|ajusteCuentaEgreso|saveData|p\.abonos\.push|\.mora\s*=/.test(sinComentarios(pant+sacarFuncion("_resumenDeudaPr")+sacarFuncion("_textoResumenDeudaPr"))), "no mueve dinero ni guarda nada");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
