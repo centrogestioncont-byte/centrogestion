@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261130_v356";
+var APP_VERSION = "20261202_v357";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -39707,6 +39707,347 @@ function _prActivosDeClave(clave){
     return ab<base-0.001;
   });
 }
+// ── ARREGLO 274 · Resumen de lo que debe, para mandárselo al cliente ────────
+//
+// Sus palabras del 02/12, con Abel delante: "me tiene varios préstamos, 3 ya
+// están vencidos y uno no… cómo hago para darle un resumen de lo que queda
+// debiendo… uno de esos no es con mora, quiero poder editar antes de enviar…
+// que él pueda entender claramente, porque es un poco tapado". Y después:
+// "me paga algunas veces en reales o dólares, debe ser en la moneda que él
+// quiere".
+//
+// El "📤 Mandar estado de cuenta" ya existía, pero es una IMAGEN con todo el
+// historial y no se puede tocar. Esto es otra cosa: un TEXTO corto con lo que
+// debe HOY, separado en vencido y por vencer, que ella revisa y edita antes
+// de mandarlo.
+//
+// - Los números salen de las mismas cuentas que la pantalla:
+//   cuotasPendientesDe() para lo que falta de cada cuota y moraPendiente()
+//   para la mora. Calculado aparte, el mensaje podría pedir otra cosa que la
+//   que ella ve en la ficha (el 34,27 contra el 34,28).
+// - "Sin mora" vale SOLO para este mensaje. No toca p.mora ni lo que la app
+//   dice que le deben: decidir eso en un mensaje y que cambie la contabilidad
+//   sería un efecto que nadie ve venir.
+// - Otra moneda se convierte con la misma tasa del cobro (_tasaAutoPago, "1
+//   USDT = 5,78 R$", editable) y con el mismo redondeo hacia arriba
+//   (_montoACobrar, ARREGLO 56). Cada línea se convierte UNA vez y el total es
+//   la suma de las líneas: así el cliente puede sumarlo a mano.
+// - Monedas distintas no se suman nunca sin convertir (y sin tasa, la línea
+//   se queda en su moneda y se dice).
+// - Sin emojis en el texto: wa.me los rompe (ARREGLO 267).
+// - No mueve dinero ni cambia ningún préstamo. Solo arma el texto.
+// - Lo que ella edita en el texto no lo pisa nada: las opciones de arriba
+//   dejan de tocarlo hasta que pulse "Rehacer el texto".
+// - Nada aquí llama a R() (ARREGLO 32): se repinta por su id.
+// - El texto lleva data-sin-mayusculas: el escuchador global de la app pasa a
+//   MAYÚSCULAS todo lo que se teclea, y un mensaje al cliente gritado entero
+//   no es lo que ella escribió.
+function _rsmPrOp(clave){
+  var o=S._rsmPr;
+  if(!o||o.clave!==clave){
+    o=S._rsmPr={clave:clave,abierto:false,mon:"",excl:{},sinMora:{},tasas:{},texto:null};
+  }
+  return o;
+}
+// Cómo se llama cada préstamo en el mensaje: lo que ella escribió al
+// registrarlo ("2da compra de reloj") y, si no escribió nada, su fecha.
+function _nombrePrResumen(p){
+  var n=String(p.notaDesc||"").trim().replace(/\s+/g," ");
+  if(n) return n.charAt(0).toUpperCase()+n.slice(1).toLowerCase();
+  var iso=_isoDeDDMMAA(p.d);
+  return "Préstamo del "+(iso?_ddmm(iso):(p.d||""));
+}
+// La tasa con la que se pasa de la moneda del préstamo a la que él va a pagar:
+// cuántos de la moneda de pago vale 1 de la del préstamo (la dirección del
+// ARREGLO 55). La escrita por ella manda; si no, la del día.
+function _rsmTasa(o,mon){
+  if(!o.mon||o.mon===mon) return 1;
+  var t=parseFloat(o.tasas[mon]);
+  if(t>0) return t;
+  return _tasaAutoPago(mon,o.mon)||0;
+}
+// Un monto en la moneda del préstamo, pasado a la que va a pagar. Sin tasa se
+// queda en la suya y lo dice (sinTasa): un total corto que parece completo es
+// peor que no dar total.
+// La tasa se ESCRIBE como la dice ella: "1 USDT = 5,96 R$", nunca "1 R$ =
+// 0,1679 USDT". Si la tasa de verdad (pago por deuda) es menor que 1, el campo
+// y el mensaje la enseñan al revés y por dentro se guarda su inverso.
+function _rsmInv(o,mon){
+  if(!o.mon||o.mon===mon) return false;
+  var a=_tasaAutoPago(mon,o.mon);
+  return a>0 ? a<1 : false;
+}
+function _rsmTasaTxt(o,mon){
+  var t=_rsmTasa(o,mon);
+  if(!(t>0)) return "";
+  return _rsmInv(o,mon) ? "1 "+_simMon(o.mon)+" = "+f4(1/t)+" "+_simMon(mon)
+                        : "1 "+_simMon(mon)+" = "+f4(t)+" "+_simMon(o.mon);
+}
+function _rsmConv(v,mon,o){
+  if(!(v>0.009)) return {v:0,mon:(o.mon||mon),conv:false};
+  if(!o.mon||o.mon===mon) return {v:Math.round(v*100)/100,mon:mon,conv:false};
+  var t=_rsmTasa(o,mon);
+  if(!(t>0)) return {v:Math.round(v*100)/100,mon:mon,conv:false,sinTasa:true};
+  return {v:_montoACobrar(v,t,o.mon,0),mon:o.mon,conv:true};
+}
+function _rsmFmt(x){
+  return _simMon(x.mon)+" "+(x.conv?_fMontoCobro(x.v,x.mon):f2(x.v));
+}
+// Los datos, en UN sitio: los leen la lista de la pantalla y el texto.
+function _resumenDeudaPr(clave,hoyIso){
+  var o=_rsmPrOp(clave), hoy=hoyIso||td();
+  var out={nombre:"",filas:[],totV:{},totP:{},faltaTasa:[],monedas:[]};
+  var add=function(t,x){ if(!(x.v>0.009)) return; t[x.mon]=(t[x.mon]||0)+x.v; };
+  var ps=_prActivosDeClave(clave).slice();
+  if(!ps.length) return out;
+  out.nombre=String(ps[0].desc||"").trim();
+  ps.forEach(function(p){
+    var mon=p.mon||"USDT";
+    var base=parseFloat(p.monto||p.sal)||0;
+    var ab=(p.abonos||[]).reduce(function(s,a){return s+(parseFloat(a.monto)||0);},0);
+    var saldo=Math.max(0,Math.round((base-ab)*100)/100);
+    var venc=[],porV=[];
+    var pend=cuotasPendientesDe(p);
+    if(pend.length){
+      pend.forEach(function(x){
+        var iso=x.cuota.iso||_isoDeDDMMAA(x.cuota.fecha);
+        var it={n:x.cuota.n,iso:iso,falta:x.falta,dias:(iso&&iso<hoy)?_diasIso(iso,hoy):0};
+        (iso&&iso<hoy?venc:porV).push(it);
+      });
+    } else if(saldo>0.009){
+      porV.push({n:null,iso:"",falta:saldo,dias:0});
+    }
+    var sum=function(l){return Math.round(l.reduce(function(s,x){return s+x.falta;},0)*100)/100;};
+    var mora=moraPendiente(p,hoy);
+    var sinMora=!!o.sinMora[String(p.id)];
+    var f={id:p.id,nombre:_nombrePrResumen(p),mon:mon,venc:venc,porV:porV,
+      vencido:sum(venc),porVencer:sum(porV),mora:mora,sinMora:sinMora,
+      moraUsa:sinMora?0:mora,numCuotas:(p.cuotas||[]).length,
+      incluido:!o.excl[String(p.id)]};
+    f.primerIso=(venc[0]||porV[0]||{}).iso||"9999";
+    if(f.incluido){
+      if(out.monedas.indexOf(mon)<0) out.monedas.push(mon);
+      f.cV=_rsmConv(f.vencido+f.moraUsa,mon,o);
+      f.cP=_rsmConv(f.porVencer,mon,o);
+      if((f.cV.sinTasa||f.cP.sinTasa)&&out.faltaTasa.indexOf(mon)<0) out.faltaTasa.push(mon);
+      add(out.totV,f.cV); add(out.totP,f.cP);
+    }
+    out.filas.push(f);
+  });
+  // Lo más atrasado primero: es lo que él tiene que leer antes.
+  out.filas.sort(function(a,b){ return a.primerIso<b.primerIso?-1:a.primerIso>b.primerIso?1:0; });
+  return out;
+}
+function _rsmTotTxt(t,o){
+  var ks=Object.keys(t).filter(function(m){return t[m]>0.009;});
+  return ks.map(function(m){
+    var v=Math.round(t[m]*100)/100;
+    return _simMon(m)+" "+((o.mon===m)?_fMontoCobro(v,m):f2(v));
+  }).join(" + ");
+}
+function _rsmSumaT(a,b){
+  var r={};
+  [a,b].forEach(function(t){ Object.keys(t).forEach(function(m){ r[m]=(r[m]||0)+t[m]; }); });
+  return r;
+}
+// El texto que se le manda. Escrito para él, no para ella (ARREGLO 92): qué
+// venció y cuándo, cuánto es, y el total que tiene que pasar.
+function _textoResumenDeudaPr(clave,hoyIso){
+  var o=_rsmPrOp(clave), d=_resumenDeudaPr(clave,hoyIso);
+  var fs=d.filas.filter(function(f){return f.incluido;});
+  if(!fs.length) return "";
+  var pila=String(d.nombre).split(" ")[0]||d.nombre;
+  pila=pila.charAt(0).toUpperCase()+pila.slice(1).toLowerCase();
+  var L=["Hola "+pila+", te paso el resumen de lo que tienes pendiente conmigo:"];
+  var vs=fs.filter(function(f){return f.vencido>0.009||f.moraUsa>0.009;});
+  var pv=fs.filter(function(f){return f.porVencer>0.009;});
+  var hayMora=false;
+  if(vs.length){
+    L.push("","*VENCIDO*");
+    vs.forEach(function(f){
+      var mon=_simMon(f.mon), cu=f.venc;
+      var cuando="";
+      if(cu.length===1) cuando=(f.numCuotas>1?"cuota "+cu[0].n+", ":"")+"venció el "+_ddmm(cu[0].iso)+" ("+cu[0].dias+" día"+(cu[0].dias===1?"":"s")+" de atraso)";
+      else if(cu.length>1) cuando="cuotas "+cu.map(function(x){return x.n;}).join(" y ")+", vencidas desde el "+_ddmm(cu[0].iso)+" ("+cu[0].dias+" días de atraso)";
+      else cuando="recargo por atraso pendiente";
+      var l="- "+f.nombre+": "+cuando+".";
+      if(f.vencido>0.009&&f.moraUsa>0.009){
+        hayMora=true;
+        l+="\n  Debes "+mon+" "+f2(f.vencido)+" + recargo por atraso "+mon+" "+f2(f.moraUsa)+" = "+mon+" "+f2(Math.round((f.vencido+f.moraUsa)*100)/100);
+      } else if(f.moraUsa>0.009){
+        hayMora=true;
+        l+="\n  Recargo por atraso: "+mon+" "+f2(f.moraUsa);
+      } else {
+        l+="\n  Debes "+mon+" "+f2(f.vencido);
+      }
+      if(f.cV.conv) l+="\n  En "+_simMon(f.cV.mon)+": "+_rsmFmt(f.cV);
+      L.push(l);
+    });
+    L.push("*Total vencido: "+_rsmTotTxt(d.totV,o)+"*");
+  }
+  if(pv.length){
+    L.push("","*POR VENCER*");
+    pv.forEach(function(f){
+      var mon=_simMon(f.mon), cu=f.porV;
+      var l="- "+f.nombre+": "+mon+" "+f2(f.porVencer);
+      if(cu.length===1&&cu[0].iso) l+=", vence el "+_ddmm(cu[0].iso);
+      else if(cu.length>1) l+=" en "+cu.length+" cuotas, la próxima el "+_ddmm(cu[0].iso)+" ("+mon+" "+f2(cu[0].falta)+")";
+      else l+=" (sin fecha fija)";
+      if(f.cP.conv) l+="\n  En "+_simMon(f.cP.mon)+": "+_rsmFmt(f.cP);
+      L.push(l);
+    });
+    L.push("*Total por vencer: "+_rsmTotTxt(d.totP,o)+"*");
+  }
+  if(vs.length&&pv.length) L.push("","*Total de todo: "+_rsmTotTxt(_rsmSumaT(d.totV,d.totP),o)+"*");
+  // Las tasas usadas, escritas enteras: un monto convertido sin decir a qué
+  // tasa es lo que hace que el cliente pregunte "¿y esto de dónde sale?".
+  if(o.mon){
+    var ts=d.monedas.filter(function(m){return m!==o.mon && d.faltaTasa.indexOf(m)<0;})
+      .map(function(m){return _rsmTasaTxt(o,m);});
+    if(ts.length) L.push("","Tasa usada: "+ts.join(" · "));
+  }
+  L.push("");
+  if(vs.length) L.push(hayMora?"Lo vencido sigue sumando recargo cada día, así que conviene pagarlo lo más pronto posible.":"Lo vencido conviene pagarlo lo más pronto posible para evitar recargos.");
+  L.push("¿Me confirmas qué día lo pasas?");
+  return L.join("\n");
+}
+// ── La pantalla ──────────────────────────────────────────────────────────
+function _htmlResumenDeudaPr(clave){
+  var o=_rsmPrOp(clave);
+  var cab="<div onclick='_rsmPrAbrir(\""+_jsAttr(clave)+"\")' style='padding:12px 14px;display:flex;justify-content:space-between;align-items:center;cursor:pointer;font-size:13px;font-weight:800;color:var(--info)'>"+
+    "<span>📲 Resumen de lo que debe</span><span>"+(o.abierto?"▲":"▼")+"</span></div>";
+  var htm="<div id='rsm-pr' style='margin:12px 0;border:1.5px solid var(--info);border-radius:12px;background:var(--sup);overflow:hidden'>"+cab;
+  if(!o.abierto) return htm+"</div>";
+  htm+="<div style='padding:0 14px 14px'>"+_htmlResumenDeudaIn(clave)+"</div>";
+  return htm+"</div>";
+}
+function _htmlResumenDeudaIn(clave){
+  var o=_rsmPrOp(clave), d=_resumenDeudaPr(clave);
+  if(!d.filas.length) return "<div style='font-size:12px;color:var(--tx3)'>No tiene préstamos activos.</div>";
+  var ca=_jsAttr(clave);
+  // ¿En qué moneda va a pagar? Las de sus préstamos más las tres de siempre.
+  var mons=["BRL","USD","USDT"];
+  d.filas.forEach(function(f){ if(mons.indexOf(f.mon)<0) mons.push(f.mon); });
+  var chip=function(val,txt){
+    var on=(o.mon||"")===val;
+    return "<button onclick='_rsmPrMon(\""+ca+"\",\""+_jsAttr(val)+"\")' style='padding:8px 12px;border:2px solid var(--info);border-radius:20px;"+
+      (on?"background:var(--info);color:var(--sobre-color);":"background:transparent;color:var(--info);")+
+      "font-size:12px;font-weight:800;cursor:pointer;font-family:inherit'>"+txt+"</button>";
+  };
+  var h="<div style='font-size:11px;color:var(--tx3);margin-bottom:5px'>¿En qué moneda te va a pagar?</div>"+
+    "<div style='display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px'>"+chip("","Cada uno en su moneda")+
+    mons.map(function(m){return chip(m,_simMon(m));}).join("")+"</div>";
+  // Una tasa por cada moneda de préstamo distinta de la de pago.
+  if(o.mon){
+    d.monedas.filter(function(m){return m!==o.mon;}).forEach(function(m){
+      var t=_rsmTasa(o,m), inv=_rsmInv(o,m), ver=(t>0)?(inv?1/t:t):0;
+      h+="<div style='display:flex;align-items:center;gap:7px;font-size:12.5px;margin-bottom:6px'>"+
+        "<span style='white-space:nowrap'>1 "+_simMon(inv?o.mon:m)+" =</span>"+
+        "<input type='text' inputmode='decimal' data-num='tasa' onfocus='this.select()' value='"+(ver>0?_comaCab(String(Math.round(ver*10000)/10000)):"")+"' placeholder='tasa' "+
+        "oninput='_rsmPrTasa(\""+ca+"\",\""+_jsAttr(m)+"\",this)' style='width:110px;padding:7px 9px'>"+
+        "<span>"+_simMon(inv?m:o.mon)+"</span></div>";
+    });
+  }
+  h+="<div id='rsm-filas'>"+_htmlRsmFilas(clave,d)+"</div>";
+  var txt=(o.texto!==null&&o.texto!==undefined)?o.texto:_textoResumenDeudaPr(clave);
+  h+="<div style='font-size:11px;color:var(--tx3);margin:10px 0 4px'>El mensaje — puedes cambiar lo que quieras antes de mandarlo</div>"+
+    "<textarea id='rsm-txt' rows='14' data-sin-mayusculas='1' oninput='_rsmPrEdita(\""+ca+"\",this)' style='width:100%;box-sizing:border-box;font-size:13px;line-height:1.4;padding:9px;border-radius:9px;font-family:inherit'>"+_escAud(txt)+"</textarea>"+
+    "<div id='rsm-nota'>"+_htmlRsmNota(clave)+"</div>"+
+    "<div style='display:flex;gap:8px;margin-top:8px'>"+
+      "<button class='pr-bsec' style='flex:1' onclick='_rsmPrCopiar()'>📋 Copiar</button>"+
+      "<button class='pr-bpri' style='flex:2' onclick='_rsmPrWA()'>Abrir WhatsApp</button>"+
+    "</div>"+
+    "<div style='font-size:10.5px;color:var(--tx3);margin-top:6px'>Esto solo arma el mensaje: no registra ningún pago ni cambia la mora de ningún préstamo.</div>";
+  return h;
+}
+function _htmlRsmNota(clave){
+  var o=_rsmPrOp(clave);
+  if(o.texto===null||o.texto===undefined) return "";
+  return "<div style='font-size:11px;color:var(--am2);margin-top:5px;display:flex;justify-content:space-between;align-items:center;gap:8px'>"+
+    "<span>Editaste el texto: lo de arriba ya no lo cambia.</span>"+
+    "<button class='pr-bsec' style='padding:5px 10px;font-size:11px' onclick='_rsmPrRehacer(\""+_jsAttr(clave)+"\")'>↺ Rehacer el texto</button></div>";
+}
+function _htmlRsmFilas(clave,d){
+  var ca=_jsAttr(clave);
+  var btn=function(on,txt,fn){
+    return "<button onclick='"+fn+"' style='padding:6px 10px;border:1.5px solid "+(on?"var(--ok)":"var(--ln)")+";border-radius:8px;background:transparent;color:"+(on?"var(--ok)":"var(--tx3)")+";font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit'>"+txt+"</button>";
+  };
+  return d.filas.map(function(f){
+    var mon=_simMon(f.mon), id=String(f.id);
+    var est=f.venc.length
+      ? "<span style='color:var(--mal);font-weight:800'>Vencido "+f.venc[0].dias+" día"+(f.venc[0].dias===1?"":"s")+"</span>"
+      : (f.porV[0]&&f.porV[0].iso?"<span style='color:var(--tx3)'>Vence el "+_ddmm(f.porV[0].iso)+"</span>":"<span style='color:var(--tx3)'>Sin fecha</span>");
+    var montos=[];
+    if(f.vencido>0.009) montos.push("vencido "+mon+" "+f2(f.vencido));
+    if(f.porVencer>0.009) montos.push("por vencer "+mon+" "+f2(f.porVencer));
+    var conv=f.incluido&&((f.cV&&f.cV.conv)||(f.cP&&f.cP.conv))
+      ? " · <b>"+[f.cV&&f.cV.conv?_rsmFmt(f.cV):"",f.cP&&f.cP.conv?_rsmFmt(f.cP):""].filter(Boolean).join(" + ")+"</b>" : "";
+    var sinT=f.incluido&&f.cV&&(f.cV.sinTasa||f.cP.sinTasa) ? "<div style='font-size:11px;color:var(--am2)'>Sin tasa de "+f.mon+": se queda en "+mon+".</div>" : "";
+    return "<div style='border-top:1px solid var(--ln);padding:9px 0;"+(f.incluido?"":"opacity:.55")+"'>"+
+      "<div style='display:flex;justify-content:space-between;gap:8px;font-size:12.5px'><b>"+_escAud(f.nombre)+"</b>"+est+"</div>"+
+      "<div style='font-size:12px;color:var(--tx2);margin-top:2px'>"+montos.join(" · ")+conv+"</div>"+
+      (f.mora>0.009?"<div style='font-size:12px;margin-top:2px;color:"+(f.sinMora?"var(--tx3)":"var(--am2)")+"'>Mora "+mon+" "+f2(f.mora)+(f.sinMora?" · no va en el mensaje":"")+"</div>":"")+
+      sinT+
+      "<div style='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'>"+
+        btn(f.incluido,f.incluido?"✓ En el mensaje":"Fuera del mensaje","_rsmPrToggle(\""+ca+"\",\"excl\",\""+_jsAttr(id)+"\")")+
+        (f.mora>0.009?btn(!f.sinMora,f.sinMora?"Sin mora":"✓ Con mora","_rsmPrToggle(\""+ca+"\",\"sinMora\",\""+_jsAttr(id)+"\")"):"")+
+      "</div></div>";
+  }).join("");
+}
+// ── Lo que hacen los botones: ninguno llama a R() ─────────────────────────
+function _rsmPrPintar(clave){
+  var el=document.getElementById("rsm-pr");
+  if(el) el.outerHTML=_htmlResumenDeudaPr(clave);
+}
+function _rsmPrAbrir(clave){
+  var o=_rsmPrOp(clave); o.abierto=!o.abierto; _rsmPrPintar(clave);
+}
+function _rsmPrMon(clave,mon){
+  var o=_rsmPrOp(clave); o.mon=mon; o.tasas={}; _rsmPrPintar(clave);
+}
+function _rsmPrToggle(clave,campo,id){
+  var o=_rsmPrOp(clave);
+  if(o[campo][id]) delete o[campo][id]; else o[campo][id]=true;
+  _rsmPrPintar(clave);
+}
+// Al teclear la tasa solo se rehace lo que depende de ella; el campo no se
+// toca (ARREGLO 32), y lo de abajo sí, o enseñaría la cuenta anterior (55).
+function _rsmPrTasa(clave,mon,el){
+  var o=_rsmPrOp(clave);
+  var v=_num(el,"tasa");
+  if(v>0) o.tasas[mon]=_rsmInv(o,mon)?1/v:v; else delete o.tasas[mon];
+  var f=document.getElementById("rsm-filas");
+  if(f) f.innerHTML=_htmlRsmFilas(clave,_resumenDeudaPr(clave));
+  if(o.texto===null||o.texto===undefined){
+    var t=document.getElementById("rsm-txt");
+    if(t) t.value=_textoResumenDeudaPr(clave);
+  }
+}
+function _rsmPrEdita(clave,el){
+  var o=_rsmPrOp(clave), antes=(o.texto!==null&&o.texto!==undefined);
+  o.texto=el.value;
+  if(!antes){ var n=document.getElementById("rsm-nota"); if(n) n.innerHTML=_htmlRsmNota(clave); }
+}
+function _rsmPrRehacer(clave){
+  var o=_rsmPrOp(clave); o.texto=null; _rsmPrPintar(clave);
+}
+function _rsmPrTexto(){
+  var t=document.getElementById("rsm-txt");
+  return t?String(t.value||"").trim():"";
+}
+function _rsmPrCopiar(){
+  var txt=_rsmPrTexto();
+  if(!txt){alert("No hay nada que copiar.");return;}
+  var ok=function(){alert("✅ Copiado. Pégalo en el chat de tu cliente.");};
+  if(navigator.clipboard&&navigator.clipboard.writeText){
+    navigator.clipboard.writeText(txt).then(ok,function(){ prompt("Copia el mensaje:",txt); });
+  } else { prompt("Copia el mensaje:",txt); }
+}
+function _rsmPrWA(){
+  var txt=_rsmPrTexto();
+  if(!txt){alert("No hay nada que mandar: todos los préstamos están fuera del mensaje.");return;}
+  window.open("https://wa.me/?text="+encodeURIComponent(txt),"_blank");
+}
 // ARREGLO 222 · socio: la marca vive en cada PRÉSTAMO (p.deSocio), que ya se
 // sincroniza registro por registro con su _mod. Una clave nueva en config
 // habría que darla de alta también en las cuatro listas del servidor.
@@ -42992,6 +43333,8 @@ function rPrestamos(){
       // ARREGLO 221: lo que estaba en el 📜 de Clientes, y el acceso a lo
       // que pagó este cliente día por día.
       "<div style='margin-top:8px'><button class='pr-bsec' style='width:100%' onclick='_prIrA(\"pagos\",\""+_jsAttr(clave)+"\")'>📅 Ver sus pagos por día</button></div>"+
+      // ARREGLO 274: el resumen de lo que debe, en texto editable.
+      (gA?_htmlResumenDeudaPr(clave):"")+
       (gA?_htmlLiquidarCuotas(gA.items, clave):"")+
       // ARREGLO 222: socio y liquidación sin cobro. El botón solo sale si
       // está marcado como socio, para que no se use por error con un cliente.

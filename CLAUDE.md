@@ -7454,3 +7454,33 @@ Ganancia de la venta 74,18 → 49,92, capital −24,34, utilidad de noviembre
 −24,26, *te sobran* −0,08 (lo que debe se valora a la tasa de hoy y la venta a
 la del día de la venta), cuentas y lotes idénticos. 21 pestañas, 0 errores,
 6 negativas cazadas.
+
+---
+
+## Resumen de lo que debe, para mandárselo al cliente (ARREGLO 274)
+
+Sus palabras del 02/12, con Abel: varios préstamos, unos vencidos y otros no,
+*"uno de esos no es con mora, quiero poder editar antes de enviar… que él pueda
+entender claramente"*, y *"me paga algunas veces en reales o dólares, debe ser
+en la moneda que él quiere"*.
+
+En la ficha del cliente, **📲 Resumen de lo que debe** (plegado). Arma un texto
+con lo VENCIDO (cuota, fecha, días, mora sumada) y lo POR VENCER, que ella edita
+antes de copiarlo o abrir WhatsApp. El "📤 Mandar estado de cuenta" (imagen con
+todo el historial) sigue igual.
+
+- **Los números salen de `cuotasPendientesDe()` y `moraPendiente()`**, los de
+  la pantalla. Los datos en UN sitio (`_resumenDeudaPr`), que leen la lista y el
+  texto (`_textoResumenDeudaPr`).
+- **"Sin mora" vale SOLO para el mensaje**: no toca `p.mora` ni lo que la app
+  dice que le deben. "Fuera del mensaje" lo mismo.
+- **Moneda en que paga**: cada uno en la suya (sin sumar monedas distintas) o
+  todo en R$, $ o USDT con `_tasaAutoPago`, editable, y el redondeo hacia arriba
+  de `_montoACobrar` (ARREGLO 56). Cada línea se convierte una vez y el total es
+  la suma de las líneas. Sin tasa, la línea se queda en su moneda.
+- **La tasa se escribe como la dice ella** (`_rsmInv`): "1 USDT = 5,96 R$",
+  nunca "1 R$ = 0,1679 USDT"; por dentro se guarda el inverso.
+- **Lo que ella edita no lo pisa nada** hasta "↺ Rehacer el texto". El
+  textarea lleva `data-sin-mayusculas`: el escuchador global lo gritaba entero.
+- Sin emojis (ARREGLO 267), ningún `R()` (ARREGLO 32), no guarda nada: el
+  estado vive en `S._rsmPr`.
