@@ -7484,3 +7484,32 @@ todo el historial) sigue igual.
   textarea lleva `data-sin-mayusculas`: el escuchador global lo gritaba entero.
 - Sin emojis (ARREGLO 267), ningún `R()` (ARREGLO 32), no guarda nada: el
   estado vive en `S._rsmPr`.
+
+---
+
+## Bajar el precio de una mercancía ya abonada (ARREGLO 275)
+
+Sus palabras del 04/12, con YELIMAR: vendió una mercancía en 845 R$ cuando el
+precio de verdad era 500 (el resto era de otras facturas que van en otra
+venta), y ella ya había abonado los 845. El 271 no dejaba bajar de lo abonado,
+y borrar abonos saca de la cuenta un dinero que sí entró.
+
+Ahora **📦 Editar precio** pasa lo que sobra a **otro préstamo activo de la
+misma persona y en la misma moneda** (se elige si hay varios). Si no hay
+ninguno, dice que primero registre ese otro préstamo.
+
+- **No mueve ninguna cuenta ni ningún lote**: cambia a qué préstamo se le
+  cuenta cada abono. El abono que pasa entero lleva su `loteRef`, así que
+  borrarlo después saca lo mismo de siempre.
+- **Pasan los abonos MÁS NUEVOS** (`_planPasarAbonos`, por fecha y hora). El de
+  la frontera se parte en dos con su `montoPago` a la misma proporción; la parte
+  que pasa no lleva lote propio (`partidoDe`) y nace con el id libre siguiente
+  al de su abono, porque la pantalla saca de ahí la hora del pago.
+- **No se le pasa a un préstamo más de lo que debe.** Cada abono que pasa cae en
+  la cuota del préstamo nuevo donde empieza, y queda `movidoDe`.
+- **El plan se calcula sin tocar nada**; se aplica solo después de confirmar.
+  Mes cerrado: sigue bloqueado (ARREGLO 155).
+
+Medido con su copia del 24/11 más sus abonos: 845 → 500 con la venta del LOTE 2
+por 345 queda 500 en un préstamo y 345 en el otro, los dos saldados; cuentas y
+lotes idénticos; el "te sobran" se mueve 0,19 (tasa del 23/11 contra la de hoy).
