@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261202_v357";
+var APP_VERSION = "20261204_v358";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -14771,6 +14771,106 @@ function editarVentaArt(id){
 //   · No puede quedar por debajo de lo abonado, ni dejar una cuota con más
 //     abonado del que vale: ese cobro de más no tiene dónde ir.
 //   · Un mes CERRADO no se toca (ARREGLO 155).
+// ── ARREGLO 275 · Lo que sobra al bajar el precio pasa a otro préstamo ─────
+//
+// Sus palabras del 04/12, con YELIMAR: le vendió una mercancía en 845 cuando
+// esa factura era de 343 y el precio de verdad 500 — el resto era de otras
+// facturas que van en otra venta. Ella ya había abonado los 845, así que el
+// ARREGLO 271 no la dejaba bajar el precio ("no puede quedar en menos de lo
+// abonado") y la única salida era borrar abonos, que SACA el dinero de la
+// cuenta: dinero que sí entró.
+//
+// Ahora lo que sobra pasa a otro préstamo activo de la misma persona y en la
+// misma moneda. Solo cambia A QUÉ PRÉSTAMO se le cuenta cada abono:
+//  · Ninguna cuenta ni ningún lote se mueve. El dinero ya entró y su lote
+//    (ref pab:…) sigue donde está; el abono lleva su loteRef consigo, así que
+//    borrarlo después desde el préstamo nuevo saca lo mismo que habría sacado.
+//  · Pasan los abonos MÁS NUEVOS: lo primero que pagó es lo que pagó esta
+//    venta. El que cae en la frontera se parte en dos, con su montoPago a la
+//    misma proporción. La parte que pasa no lleva lote propio (el lote es uno
+//    y se queda con la parte original), y lo dice en partidoDe.
+//  · No se le pasa a un préstamo más de lo que debe: sería inventar otro
+//    sobrante.
+//  · Los dos préstamos quedan con su estado al día (pagado / activo).
+function _destinosAbonoSobrante(p){
+  var k=((p.desc||"").trim()).toUpperCase().replace(/\s+/g," ");
+  var mon=p.mon||"";
+  return _prActivosDeClave(k).filter(function(q){
+    return String(q.id)!==String(p.id) && (q.mon||"")===mon;
+  }).map(function(q){ return {p:q, debe:Math.round(_pendientePrestamo(q).pend*100)/100}; });
+}
+// Orden de los abonos, del más viejo al más nuevo: fecha y, en el mismo día,
+// el id (que es su hora).
+function _ordenAbonos(lista){
+  return lista.slice().sort(function(x,y){
+    var fx=String(x.fecha||""), fy=String(y.fecha||"");
+    if(fx!==fy) return fx<fy?-1:1;
+    return (parseFloat(x.id)||0)-(parseFloat(y.id)||0);
+  });
+}
+// Qué abonos pasan, SIN tocar nada: lo leen la confirmación y la aplicación.
+// Cómo se nombra el préstamo que recibe: el de una mercancía, por la cosa.
+function _nombrePrPaso(q){
+  var a=(!q.notaDesc&&q.desdeMercancia)?_artDe(q.desdeMercancia):null;
+  return a&&a.nombre ? a.nombre : _nombrePrResumen(q);
+}
+function _planPasarAbonos(p, exceso){
+  var ord=_ordenAbonos(p.abonos||[]);
+  var falta=Math.round(exceso*100)/100, pasan=[], quedan=[], partido=false;
+  for(var i=ord.length-1;i>=0;i--){
+    var ab=ord[i], m=parseFloat(ab.monto)||0;
+    if(falta<=0.004){ quedan.unshift(ab); continue; }
+    if(m<=falta+0.004){ pasan.unshift({ab:ab, monto:m, entero:true}); falta=Math.round((falta-m)*100)/100; }
+    else {
+      partido=true;
+      pasan.unshift({ab:ab, monto:falta, entero:false});
+      quedan.unshift(Object.assign({},ab,{monto:Math.round((m-falta)*100)/100}));
+      falta=0;
+    }
+  }
+  var total=Math.round(pasan.reduce(function(s,x){return s+x.monto;},0)*100)/100;
+  return {pasan:pasan, quedan:quedan, total:total, partido:partido};
+}
+function _aplicarPasarAbonos(p, q, plan){
+  var ts=Date.now();
+  var usados={};
+  (p.abonos||[]).concat(q.abonos||[]).forEach(function(x){ usados[String(x.id)]=1; });
+  // La parte que pasa nace con el id de su abono +1: la pantalla saca la hora
+  // del pago de ese id, y con Date.now() diría la hora de la corrección.
+  var nuevoId=function(base){ var n=(parseFloat(base)||ts)+1; while(usados[String(n)]) n++; usados[String(n)]=1; return n; };
+  // Dónde cae cada abono en las cuotas del préstamo que lo recibe.
+  var yaB=(q.abonos||[]).reduce(function(s,x){return s+(parseFloat(x.monto)||0);},0);
+  var cuotaDe=function(pos){
+    var acum=0, cs=q.cuotas||[];
+    for(var i=0;i<cs.length;i++){ acum+=parseFloat(cs[i].monto)||0; if(pos<acum-0.004) return cs[i].n; }
+    return cs.length?cs[cs.length-1].n:null;
+  };
+  q.abonos=q.abonos||[];
+  plan.pasan.forEach(function(x){
+    var ab=x.ab, reg;
+    if(x.entero){
+      p.abonos=p.abonos.filter(function(y){return y!==ab;});
+      reg=ab;
+    } else {
+      var m=parseFloat(ab.monto)||0;
+      var pago=parseFloat(ab.montoPago!==undefined?ab.montoPago:ab.monto)||0;
+      var pagoPasa=m>0?Math.round(pago*x.monto/m*100)/100:0;
+      reg=Object.assign({},ab,{id:nuevoId(ab.id), monto:Math.round(x.monto*100)/100, montoPago:pagoPasa, partidoDe:ab.id});
+      delete reg.loteRef;
+      ab.monto=Math.round((m-x.monto)*100)/100;
+      if(ab.montoPago!==undefined) ab.montoPago=Math.round((pago-pagoPasa)*100)/100;
+    }
+    reg.movidoDe=p.id; reg.movidoTs=ts;
+    reg.cuotaN=cuotaDe(yaB);
+    yaB+=parseFloat(reg.monto)||0;
+    q.abonos.push(reg);
+  });
+  // El préstamo que recibe: pagado si ya quedó cubierto.
+  var abQ=q.abonos.reduce(function(s,x){return s+(parseFloat(x.monto)||0);},0);
+  var baseQ=parseFloat(q.monto||q.sal)||0;
+  var moraQ=(typeof moraPendiente==="function")?moraPendiente(q):0;
+  if(abQ>=baseQ-0.004 && moraQ<=0.009 && q.estado!=="pagado"){ q.estado="pagado"; q.fechaPago=td(); q.montoCobrado=Math.round(abQ*100)/100; }
+}
 function editarPrecioPrestMerc(id){
   if(!permisoEdicion()) return;
   var p=(S.prestamos||[]).find(function(x){return String(x.id)===String(id);});
@@ -14798,9 +14898,30 @@ function editarPrecioPrestMerc(id){
   if(Math.abs(nuevo-capV)<0.005) return;
   var k=nuevo/capV;
   var montoN=Math.round(montoV*k*100)/100;
+  // ARREGLO 275: si ya abonó más que el precio nuevo, lo que sobra pasa a
+  // otro préstamo de la misma persona en vez de dejar la venta sin corregir.
+  var plan=null, destino=null;
   if(montoN<abonado-0.004){
-    alert((p.desc||"El cliente")+" ya te abonó "+f2(abonado)+" "+mon+".\n\nEl préstamo no puede quedar en menos de eso. Si de verdad fue menos, quita primero el abono de más.");
-    return;
+    var exceso=Math.round((abonado-montoN)*100)/100;
+    var cands=_destinosAbonoSobrante(p);
+    if(!cands.length){
+      alert((p.desc||"El cliente")+" ya te abonó "+f2(abonado)+" "+mon+", y con el precio nuevo sobran "+f2(exceso)+" "+mon+".\n\n"+
+        "Para que esos "+f2(exceso)+" no se pierdan, primero registra el otro préstamo de "+(p.desc||"esta persona")+" en "+mon+" (por ejemplo, la venta de la otra mercancía). Después vuelve aquí y te ofrezco pasarle lo que sobra.");
+      return;
+    }
+    if(cands.length===1) destino=cands[0];
+    else {
+      var lst=cands.map(function(c,i){return (i+1)+") "+_nombrePrPaso(c.p)+" · debe "+f2(c.debe)+" "+mon;}).join("\n");
+      var r=prompt("Sobran "+f2(exceso)+" "+mon+" de lo que ya te abonó. ¿A qué préstamo se los paso?\n\n"+lst+"\n\nEscribe el número:","1");
+      if(r===null) return;
+      destino=cands[(parseInt(r,10)||0)-1];
+      if(!destino){ alert("Ese número no está en la lista."); return; }
+    }
+    if(destino.debe<exceso-0.004){
+      alert(_nombrePrPaso(destino.p)+" solo debe "+f2(destino.debe)+" "+mon+" y sobran "+f2(exceso)+".\n\nNo le paso más de lo que debe: corrige primero el monto de ese préstamo.");
+      return;
+    }
+    plan=_planPasarAbonos(p, exceso);
   }
   // Cuotas: cada una escala por el mismo factor y la última se lleva el
   // redondeo, para que sumen exactamente el monto nuevo.
@@ -14811,8 +14932,9 @@ function editarPrecioPrestMerc(id){
     else { c.monto=Math.round((parseFloat(c.monto)||0)*k*100)/100; asignado+=c.monto; }
   });
   var cuotaPasada=null;
+  var abQuedan=plan?plan.quedan:(p.abonos||[]);
   cuotas.forEach(function(c){
-    var ab=(p.abonos||[]).reduce(function(s,x){return s+(x.cuotaN===c.n?(parseFloat(x.monto)||0):0);},0);
+    var ab=abQuedan.reduce(function(s,x){return s+(x.cuotaN===c.n?(parseFloat(x.monto)||0):0);},0);
     if(ab>c.monto+0.004 && !cuotaPasada) cuotaPasada={n:c.n,ab:ab,monto:c.monto};
   });
   if(cuotaPasada){
@@ -14825,16 +14947,22 @@ function editarPrecioPrestMerc(id){
   var usdtVN=Math.round(usdtVV*k*10000)/10000;
   var costo=_costoArticulo(a);
   var ganV=Math.round((usdtVV-costo)*100)/100, ganN=Math.round((usdtVN-costo)*100)/100;
-  var debe=Math.max(0,Math.round((montoN-abonado)*100)/100);
+  var abonadoQ=plan?Math.round((abonado-plan.total)*100)/100:abonado;
+  var debe=Math.max(0,Math.round((montoN-abonadoQ)*100)/100);
   var conInt=montoV-capV>0.004;
+  var txtPlan=plan?("Ya te abonó "+f2(abonado)+" "+mon+": se quedan "+f2(abonadoQ)+" aquí y pasan "+f2(plan.total)+" a "+_nombrePrPaso(destino.p)+
+      " (debía "+f2(destino.debe)+", quedará en "+f2(Math.max(0,destino.debe-plan.total))+").\n"+
+      "Pasan los abonos más nuevos"+(plan.partido?" y uno se parte en dos":"")+".\n\n"):"";
   if(!confirm("Cambiar el precio de "+a.nombre+" ("+(p.desc||"")+"):\n\n"+
       "antes "+f2(capV)+" "+mon+"  →  ahora "+f2(nuevo)+" "+mon+"\n"+
       (conInt?"a cobrar con interés "+f2(montoV)+"  →  "+f2(montoN)+" "+mon+"\n":"")+
       "ganancia de la venta $"+f2(ganV)+"  →  $"+f2(ganN)+"\n\n"+
-      (abonado>0?"Ya te abonó "+f2(abonado)+" "+mon+". ":"")+"Te queda debiendo "+f2(debe)+" "+mon+".\n\n"+
-      "No se mueve ninguna cuenta.\n\n¿Confirmar?")) return;
+      (plan?txtPlan:(abonado>0?"Ya te abonó "+f2(abonado)+" "+mon+". ":""))+"Aquí te queda debiendo "+f2(debe)+" "+mon+".\n\n"+
+      "No se mueve ninguna cuenta ni ningún lote.\n\n¿Confirmar?")) return;
+  if(plan){ _aplicarPasarAbonos(p, destino.p, plan); abonado=abonadoQ; }
   p.ediciones=p.ediciones||[];
-  p.ediciones.push({ts:Date.now(), antes:capV, ahora:nuevo, montoAntes:montoV, usdtAntes:usdtPV});
+  p.ediciones.push({ts:Date.now(), antes:capV, ahora:nuevo, montoAntes:montoV, usdtAntes:usdtPV,
+    pasoAbonos:plan?{a:destino.p.id, monto:plan.total}:undefined});
   p.capital=nuevo; p.monto=montoN; p.cuotas=cuotas;
   p.usdt=usdtPN; p.sal=usdtPN; p.saldo=usdtPN;
   if(!p.monedaOrigen||p.monedaOrigen===mon) p.capitalOrigen=nuevo;
@@ -14848,7 +14976,8 @@ function editarPrecioPrestMerc(id){
   v.ediciones=v.ediciones||[];
   v.ediciones.push({ts:Date.now(), antes:capV, ahora:nuevo, usdtAntes:usdtVV});
   v.monto=nuevo; v.montoUsdt=usdtVN;
-  logAudit("PRESTAMO_MERCANCIA_PRECIO", a.nombre+" ("+(p.desc||"")+"): "+f2(capV)+" → "+f2(nuevo)+" "+mon);
+  logAudit("PRESTAMO_MERCANCIA_PRECIO", a.nombre+" ("+(p.desc||"")+"): "+f2(capV)+" → "+f2(nuevo)+" "+mon+
+    (plan?" · pasaron "+f2(plan.total)+" "+mon+" de abonos a "+_nombrePrPaso(destino.p):""));
   saveData(); R();
 }
 
