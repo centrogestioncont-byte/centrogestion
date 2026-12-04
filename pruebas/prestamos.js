@@ -15880,14 +15880,17 @@ console.log("\nARREGLO 271 · el precio de una mercancía prestada se corrige de
 {
   const correr=(nuevoTxt, prest, art, extra)=>{
     const avisos=[];
-    const S={prestamos:[prest], articulos:[art]};
+    const S={prestamos:[prest].concat((extra&&extra._otros)||[]), articulos:[art]};
     const env=Object.assign({S, permisoEdicion:()=>true, _artDe:id=>S.articulos.find(a=>String(a.id)===String(id)),
       _mesDeMercancia:()=>"2026-11", cierreGuardadoDeMes:()=>null, _comaCab:x=>x, _leerNumero:t=>parseFloat(String(t).replace(",",".")),
       prompt:()=>nuevoTxt, alert:m=>avisos.push(m), confirm:()=>true, f2:x=>(Math.round(x*100)/100).toFixed(2),
       _costoArticulo:a=>a.costoUsdt, moraPendiente:()=>0, td:()=>"2026-11-29", logAudit:()=>{}, saveData:()=>{}, R:()=>{},
       ajusteCuentaEgreso:()=>{ throw new Error("no debía mover cuentas"); }, creditCuentaRep:()=>{ throw new Error("no debía mover cuentas"); }}, extra||{});
     const n=Object.keys(env);
-    new Function(...n, sacarFuncion("editarPrecioPrestMerc")+"\neditarPrecioPrestMerc("+prest.id+");")(...n.map(x=>env[x]));
+    // ARREGLO 275: con sus ayudantes, que deciden a dónde va lo que sobra.
+    const ayud=["_destinosAbonoSobrante","_ordenAbonos","_planPasarAbonos","_aplicarPasarAbonos","_nombrePrPaso","_nombrePrResumen",
+      "_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo","_isoDeDDMMAA","_ddmm"].map(sacarFuncion).join("\n");
+    new Function(...n, ayud+"\n"+sacarFuncion("editarPrecioPrestMerc")+"\neditarPrecioPrestMerc("+prest.id+");")(...n.map(x=>env[x]));
     return {p:S.prestamos[0], a:S.articulos[0], avisos};
   };
   // Su caso: YELIMAR, 845 R$ sin interés, 476,07 abonados, baja a 700.
@@ -15918,6 +15921,12 @@ console.log("\nARREGLO 271 · el precio de una mercancía prestada se corrige de
     cuotas:[{n:1,monto:500},{n:2,monto:500}], abonos:[{id:1,monto:500,cuotaN:1}]};
   r=correr("600", p2, {id:4,nombre:"Y",costoUsdt:50,venta:{cobro:"prestamo",prestamoId:8,monto:1000,mon:"BRL",montoUsdt:200}});
   ok(r.p.capital===1000 && /cuota 1/.test(r.avisos[0]||""), "no deja una cuota con más abonado del que vale");
+  // ARREGLO 275: con otro préstamo de la misma persona, lo que sobra pasa allí.
+  const otro={id:20,desc:"YELIMAR",mon:"BRL",monto:200,estado:"activo",cuotas:[{n:1,monto:200}],abonos:[]};
+  r=correr("400", pY(), aY(), {_otros:[otro]});
+  ok(r.p.capital===400 && r.p.estado==="pagado" && r.p.abonos.reduce((s,x)=>s+x.monto,0)===400 &&
+     otro.abonos.reduce((s,x)=>s+x.monto,0).toFixed(2)==="76.07" && r.a.venta.monto===400,
+     "con otro préstamo suyo: baja a 400 y los 76,07 que sobran pasan a ese", JSON.stringify(otro.abonos));
   // El botón solo sale en los préstamos de mercancía, y Mercancía manda a él.
   ok(/\(p\.desdeMercancia\?"<button onclick='editarPrecioPrestMerc\(/.test(HTML), "el botón 📦 Editar precio sale solo si el préstamo viene de mercancía");
   ok(/📦 Editar precio/.test(sacarFuncion("editarVentaArt")), "Mercancía dice dónde está el botón");
@@ -15981,6 +15990,46 @@ console.log("\nARREGLO 274 · el resumen de lo que debe un cliente, en la moneda
   ok(/\(gA\?_htmlResumenDeudaPr\(clave\):""\)/.test(HTML), "el resumen sale en la ficha del cliente con préstamos activos");
   ok(/if\(o\.texto===null\|\|o\.texto===undefined\)\{\s*var t=document\.getElementById\("rsm-txt"\)/.test(sacarFuncion("_rsmPrTasa")), "lo que ella editó no lo pisa la tasa");
   ok(!/creditCuentaRep|ajusteCuentaEgreso|saveData|p\.abonos\.push|\.mora\s*=/.test(sinComentarios(pant+sacarFuncion("_resumenDeudaPr")+sacarFuncion("_textoResumenDeudaPr"))), "no mueve dinero ni guarda nada");
+}
+
+// ── ARREGLO 275 · bajar el precio de una mercancía ya abonada ──
+console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro préstamo, sin mover dinero");
+{
+  const fns=["_destinosAbonoSobrante","_ordenAbonos","_planPasarAbonos","_aplicarPasarAbonos","_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo"];
+  const src=fns.map(sacarFuncion).join("\n");
+  const ab=(id,f,m)=>({id,fecha:f,monto:m,montoPago:m,cuentaId:"c1",monedaPago:"BRL",cuotaN:1,entraSaldo:true,loteRef:"pab:1:"+id});
+  const S={prestamos:[
+    {id:1,desc:"YELIMAR  HERNANDEZ",mon:"BRL",monto:845,estado:"pagado",cuotas:[{n:1,monto:845}],
+     abonos:[ab(10,"2026-11-23",359.75),ab(16,"2026-12-02",50.62),ab(11,"2026-11-29",116.32),ab(12,"2026-11-30",46.43),ab(13,"2026-12-01",139.5),ab(14,"2026-12-01",34.88),ab(15,"2026-12-02",97.5)]},
+    {id:2,desc:"YELIMAR HERNANDEZ",mon:"BRL",monto:345,estado:"activo",cuotas:[{n:1,monto:200},{n:2,monto:145}],abonos:[]},
+    {id:3,desc:"YELIMAR HERNANDEZ",mon:"USDT",monto:50,estado:"activo",cuotas:[{n:1,monto:50}],abonos:[]},
+    {id:4,desc:"OTRA",mon:"BRL",monto:500,estado:"activo",cuotas:[{n:1,monto:500}],abonos:[]}]};
+  const env={S, td:()=>"04/12/26", moraPendiente:()=>0};
+  const n=Object.keys(env);
+  const api=new Function(...n, src+"\nreturn {dest:_destinosAbonoSobrante, plan:_planPasarAbonos, aplicar:_aplicarPasarAbonos};")(...n.map(k=>env[k]));
+  const A=S.prestamos[0], B=S.prestamos[1];
+  const d=api.dest(A);
+  ok(d.length===1 && d[0].p===B && d[0].debe===345, "solo otro préstamo activo de la MISMA persona y la MISMA moneda", d.map(x=>x.p.id));
+  const antes=JSON.stringify(A.abonos);
+  const pl=api.plan(A,345);
+  ok(JSON.stringify(A.abonos)===antes, "el plan no toca nada: lo lee la confirmación");
+  ok(pl.total===345 && pl.partido && pl.quedan.reduce((s,x)=>s+x.monto,0).toFixed(2)==="500.00", "pasan 345 exactos y se quedan 500", pl.total);
+  ok(pl.pasan.map(x=>x.ab.id).join()==="12,13,14,15,16", "pasan los MÁS NUEVOS, por fecha y hora, aunque estén desordenados", pl.pasan.map(x=>x.ab.id));
+  api.aplicar(A,B,pl);
+  const sm=x=>+x.abonos.reduce((s,y)=>s+y.monto,0).toFixed(2);
+  ok(sm(A)===500 && sm(B)===345, "quedan 500 en uno y 345 en el otro", [sm(A),sm(B)]);
+  const p12=A.abonos.find(x=>x.id===12), q12=B.abonos.find(x=>x.partidoDe===12);
+  ok(p12.monto===23.93 && p12.montoPago===23.93 && q12.monto===22.5 && q12.montoPago===22.5 && !q12.loteRef && p12.loteRef, "el de la frontera se parte, y el lote se queda con la parte original", [p12,q12]);
+  ok(B.abonos.filter(x=>x.loteRef).every(x=>/^pab:1:/.test(x.loteRef)), "los que pasan enteros llevan su lote consigo");
+  ok(B.estado==="pagado" && B.abonos.every(x=>x.movidoDe===1), "el que recibe queda pagado y cada abono dice de dónde vino");
+  ok(B.abonos.map(x=>x.cuotaN).join()==="1,1,1,1,2", "cada abono cae en la cuota donde empieza, en el préstamo que lo recibe (200 + 145)", B.abonos.map(x=>x.cuotaN));
+  ok(q12.id===17, "la parte que pasa lleva el id libre siguiente al de su abono (no Date.now()): la hora del pago sale de ahí", q12.id);
+  ok(new Set(A.abonos.concat(B.abonos).map(x=>x.id)).size===A.abonos.length+B.abonos.length, "ningún id repetido: el 🗑 de cada abono sigue apuntando a uno solo");
+  const ed=sinComentarios(sacarFuncion("editarPrecioPrestMerc")+sacarFuncion("_aplicarPasarAbonos")+sacarFuncion("_planPasarAbonos"));
+  ok(!/creditCuentaRep|ajusteCuentaEgreso|crearLoteRecibido|quitarLoteDeRemesa|_salirCobroPrestamo/.test(ed), "no mueve ninguna cuenta ni ningún lote");
+  ok(/destino\.debe<exceso-0\.004\)\{[\s\S]{0,300}return;/.test(ed), "no le pasa a un préstamo más de lo que debe");
+  ok(/if\(plan\)\{ _aplicarPasarAbonos\(p, destino\.p, plan\);/.test(ed) && ed.indexOf("_aplicarPasarAbonos(p")>ed.indexOf("¿Confirmar?"), "solo aplica DESPUÉS de confirmar");
+  ok(/cierreGuardadoDeMes\(mk\)/.test(ed) && ed.indexOf("cierreGuardadoDeMes(mk)")<ed.indexOf("_destinosAbonoSobrante"), "un mes cerrado sigue sin tocarse");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
