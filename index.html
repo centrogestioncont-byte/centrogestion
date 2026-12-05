@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261204_v358";
+var APP_VERSION = "20261205_v359";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -13730,10 +13730,16 @@ var _INM_AVISO_ROJO = 3;    // a partir de aqui el aviso va en rojo
 // la Caixa la debita sola (hay que tener saldo ese dia), Plano y el ITBI se
 // pagan con boleto que hay que ir a sacar al Portal del Cliente. Lo que no
 // lleva grupo (cuotas viejas o metidas a mano) cae en "otras", no se pierde.
+//
+// ARREGLO 276: lo que aquí se llamaba "ITBI y registro" ella lo llama la
+// DOCUMENTACIÓN, y es de Plano & Plano: sale en el mismo portal, con su boleto,
+// al lado de la parcela. Por eso va justo debajo de Plano y no después de la
+// Caixa. La clave sigue siendo "itbi": es la que llevan las cuotas guardadas
+// (viz:itbi-N), y cambiarla las dejaría sin grupo.
 var _INM_GRUPOS = [
-  {k:"plano", nom:"Plano & Plano",   como:"boleto en el Portal del Cliente"},
-  {k:"caixa", nom:"Caixa",           como:"débito automático en tu cuenta"},
-  {k:"itbi",  nom:"ITBI y registro", como:"boleto de Plano & Plano"},
+  {k:"plano", nom:"Plano & Plano",   como:"boleto en la app de Plano & Plano"},
+  {k:"itbi",  nom:"Documentación",   como:"boleto en la app de Plano & Plano"},
+  {k:"caixa", nom:"Caixa",           como:"débito automático en tu cuenta Caixa"},
   {k:"otras", nom:"Otras cuotas",    como:""}
 ];
 function _inmGrupo(c){
@@ -13817,6 +13823,70 @@ function _inmResumen(inm){
   return out;
 }
 
+// ── DE QUÉ CUENTA SALE UNA CUOTA (ARREGLO 276) ──────────────────────
+// En UN sitio, y lo leen "Este mes", los avisos y pagar: escrito en cada uno,
+// un día el aviso diría "deja el dinero en la Caixa" y el pago propondría otra.
+// Manda la cuenta puesta en la propia cuota (✏️), luego la del grupo («sale
+// de» en la tarjeta) y luego la del inmueble. Una cuenta desactivada o de otra
+// moneda no vale: una cuota en reales no sale de una cuenta en bolívares.
+function _inmCtaDe(inm,c){
+  if(!inm) return null;
+  var mon=inm.moneda||"BRL", g=c?_inmGrupo(c):"otras";
+  var ids=[c&&c.cuentaId, inm.ctaGrupo&&inm.ctaGrupo[g], inm.cuentaId];
+  for(var i=0;i<ids.length;i++){
+    if(!ids[i]) continue;
+    var x=(S.cuentas||[]).find(function(k){ return String(k.id)===String(ids[i]); });
+    if(x && x.activa!==false && x.moneda===mon) return x;
+  }
+  return null;
+}
+
+// ── LO QUE TOCA PAGAR ESTE MES (ARREGLO 276) ────────────────────────
+// Sus palabras: "tener todo ordenado para pagar mes a mes". Lo vencido y lo
+// de este mes; si este mes ya está todo, lo del siguiente que tenga algo.
+// Fuera lo del banco (no sale de ella) y lo condonable (se perdona si cumple:
+// el aviso del Resumen ya se lo recuerda, y sumarlo aquí le diría que necesita
+// 43.413 en la cuenta). Por cuenta, lo que tiene y lo que sale: es lo que
+// decide si el débito de la Caixa pasa o rebota.
+function _inmMes(inm){
+  var out={mes:"", esEste:true, filas:[], cuentas:[], sinCuenta:0, total:0};
+  if(!inm) return out;
+  var hoy=td(), mes=hoy.slice(0,7);
+  var pend=_inmCuotasDe(inm.id).filter(function(c){ return !c.pagado && !c.banco && !c.condonable && c.iso; });
+  var filas=pend.filter(function(c){ return String(c.iso).slice(0,7)<=mes; }), cual=mes;
+  if(!filas.length){
+    var sig=pend.filter(function(c){ return String(c.iso).slice(0,7)>mes; })[0];   // ya vienen ordenadas por fecha
+    if(sig){ cual=String(sig.iso).slice(0,7); filas=pend.filter(function(c){ return String(c.iso).slice(0,7)===cual; }); }
+  }
+  out.mes=cual; out.esEste=(cual===mes); out.filas=filas;
+  var por={};
+  filas.forEach(function(c){
+    var m=parseFloat(c.monto)||0, x=_inmCtaDe(inm,c);
+    out.total+=m;
+    if(!x){ out.sinCuenta+=m; return; }
+    if(!por[x.id]){ por[x.id]={cuenta:x, sale:0}; out.cuentas.push(por[x.id]); }
+    por[x.id].sale+=m;
+  });
+  out.total=Math.round(out.total*100)/100; out.sinCuenta=Math.round(out.sinCuenta*100)/100;
+  out.cuentas.forEach(function(k){
+    k.sale=Math.round(k.sale*100)/100;
+    k.tiene=Math.round((parseFloat(k.cuenta.saldo)||0)*100)/100;
+    k.falta=Math.max(0, Math.round((k.sale-k.tiene)*100)/100);
+  });
+  return out;
+}
+
+// Cambiar de qué cuenta sale un grupo. Aquí SÍ se llama a R(): lo que cambia
+// es la tarjeta entera, y no hay ningún campo bajo el dedo (ARREGLO 166).
+function _cambiarCtaGrupoInm(inmId,g){
+  var inm=_inmDe(inmId); if(!inm) return;
+  var actual=(inm.ctaGrupo&&inm.ctaGrupo[g])||"";
+  var x=_elegirCuentaInm(inm.moneda||"BRL", actual, _inmGrupoDe(g).nom);
+  if(!x) return;
+  inm.ctaGrupo=inm.ctaGrupo||{}; inm.ctaGrupo[g]=x.id;
+  saveData(); R();
+}
+
 // ── LOS AVISOS DEL RESUMEN ──────────────────────────────────────────
 // Salen del MISMO _inmResumen() que la tarjeta. Escritos aparte, un dia el
 // Resumen diria que falta una cuota y la pestana diria que esta pagada.
@@ -13838,9 +13908,13 @@ function _avisosInmueble(){
       var dd=_inmDias(c.iso), rojo=(dd<=_INM_AVISO_ROJO && !c.condonable);
       var cuando=(dd===0?"HOY":dd===1?"mañana":"en "+dd+" días")+" ("+ds(c.iso)+")";
       var msg;
-      if(c.debito)
+      if(c.debito){
         // La Caixa debita sola: lo que se juega es tener el saldo ese día.
-        msg=inm.nombre+" · Caixa debita "+cuando+" "+sim+" "+f2(c.monto)+": deja ese dinero en la cuenta";
+        // ARREGLO 276: y en CUÁL cuenta, con lo que tiene hoy.
+        var cxa=_inmCtaDe(inm,c);
+        msg=inm.nombre+" · Caixa debita "+cuando+" "+sim+" "+f2(c.monto)+": deja ese dinero en "+
+          (cxa?(cxa.nombre+" (hoy tiene "+f2(cxa.saldo)+")"):"la cuenta");
+      }
       else if(c.condonable)
         // Esta se perdona si cumple: el aviso es para que no se le olvide la
         // condición, no para que la pague.
@@ -13903,6 +13977,9 @@ function saveCuotaInm(){
     grupo:(f.grupo!==undefined?f.grupo:(viejo?(viejo.grupo||""):"")),
     clave:viejo?(viejo.clave||""):"",
     debito:viejo?!!viejo.debito:false,
+    // ARREGLO 276: una cuota del calendario que ella corrige a mano ya no la
+    // vuelve a pisar "Actualizar" (_vizPlan la salta).
+    aMano:viejo?(!!viejo.aMano || (!!viejo.clave && (Math.abs((parseFloat(viejo.monto)||0)-m)>=0.005 || viejo.iso!==f.iso))):false,
     pagado:viejo?!!viejo.pagado:false,
     fechaPago:viejo?(viejo.fechaPago||null):null,
     egresoId:viejo?(viejo.egresoId||null):null,
@@ -13959,7 +14036,7 @@ function pagarCuotaInm(id){
   // que salir, editar la cuota y volver — con 462 cuotas eso no se puede pedir.
   // Se propone la última que se usó en ese mismo grupo (inm.ctaGrupo): la Caixa
   // debita siempre de la misma, y Plano casi siempre sale del mismo banco.
-  var porDef=c.cuentaId||(inm.ctaGrupo&&inm.ctaGrupo[g])||inm.cuentaId||"";
+  var porDef=(_inmCtaDe(inm,c)||{}).id||"";
   var cuenta=_elegirCuentaInm(mon, porDef, _inmTitulo(c));
   if(!cuenta) return;
   // El monto de verdad. El boleto de Plano lleva INCC e interés encima de los
@@ -13990,7 +14067,9 @@ function pagarCuotaInm(id){
     tipo:(inm.tipo==="empresa"?"empresa":"personal"),pagada:true,locked:false,
     cuentaId:cuenta.id,fromInmueble:inm.id,fromInmCuota:c.id});
   c.pagado=true; c.fechaPago=fin; c.montoPagado=real; c.egresoId=egId; c.cuentaId=cuenta.id;
-  inm.ctaGrupo=inm.ctaGrupo||{}; inm.ctaGrupo[g]=cuenta.id;
+  // ARREGLO 276: el grupo tiene su cuenta fija («sale de»). Pagar UNA vez desde
+  // otra no la cambia; solo se apunta la primera vez, si no había ninguna.
+  inm.ctaGrupo=inm.ctaGrupo||{}; if(!inm.ctaGrupo[g]) inm.ctaGrupo[g]=cuenta.id;
   saveData(); R();
 }
 
@@ -15518,6 +15597,8 @@ function _inmTarjeta(inm){
         "<div style='font-size:10px;font-weight:800;color:"+est.c+";border:1px solid "+est.c+";"+
           "border-radius:20px;padding:3px 9px;white-space:nowrap'>"+est.t+"</div>"+
       "</div>"+
+      // ARREGLO 276: lo primero, lo que toca pagar este mes y de dónde sale.
+      _inmHtmlMes(inm)+
       "<div style='font-size:10px;font-weight:800;letter-spacing:.11em;color:var(--tx4);margin:13px 0 5px'>TE FALTA PAGAR</div>"+
       "<div style='font-size:28px;font-weight:800;letter-spacing:-.02em;line-height:1.05'>"+mon+" "+f2(r.falta)+"</div>"+
       "<div style='font-size:12px;color:var(--tx3);margin-top:5px'>"+
@@ -15539,21 +15620,26 @@ function _inmTarjeta(inm){
         // "próxima" escondería que hay algo atrasado.
         (pr?"<div style='font-size:10.5px;margin-top:1px;color:"+(pr.iso<td()?"var(--mal-ln)":"var(--tx3)")+"'>"+
           (pr.iso<td()?"vencida ":"próxima ")+ds(pr.iso)+" · "+mon+" "+f2(pr.monto)+"</div>":"")+
+        // ARREGLO 276: de qué cuenta sale el grupo, a la vista y con su ✏️.
+        _inmBotonSaleDe(inm,g.k)+
       "</div>"+
       "<div style='font-size:13.5px;font-weight:800;white-space:nowrap'>"+mon+" "+f2(G.falta)+"</div></div>";
   }).join("");
   if(lin) h+="<div style='margin-top:11px'>"+lin+"</div>";
-  // Los números de la Caixa son los de su planilla; el encargo real lo
-  // reajusta ella. Callarlo haría pasar por exacto un total que no lo es.
+  // La prestación de la Caixa es la última que dio (ARREGLO 276: ya no la
+  // planilla); la reajusta cada mes. Callarlo haría pasar por exacto un total
+  // que no lo es, y decirle dónde corregirla es lo que pidió.
   if(r.grupos.caixa.n>12)
-    h+="<div style='font-size:10.5px;color:var(--tx4);line-height:1.5;margin-top:3px'>Lo de la Caixa sale de su planilla: "+
-       "la Caixa reajusta el encargo, así que el total es aproximado. Al pagar se apunta lo que debitó de verdad.</div>";
+    h+="<div style='font-size:10.5px;color:var(--tx4);line-height:1.5;margin-top:3px'>La Caixa reajusta la prestación cada mes, "+
+       "así que su total es aproximado. Cuando cambie, corrígela con ✏️ en «Este mes»; al pagar se apunta lo que debitó de verdad.</div>";
   // El contrato firmado del 03/11 cambia el calendario: se ofrece mientras
   // falte algo por meter, y desaparece cuando ya está.
+  // ARREGLO 276: y también cuando el calendario cambió (los portales del 05/12)
+  // y hay cuotas sin pagar que todavía dicen lo de antes.
   var plan=_vizPlan(inm);
   if(_vizPendiente(plan))
     h+="<button onclick='actualizarContratoViz(\""+_jsAttr(inm.id)+"\")' class='btn-main btn-blue' style='width:100%;margin-top:12px;font-size:13px;padding:11px'>"+
-       "📄 Actualizar al contrato firmado del 03/11</button>";
+       "📄 Poner el calendario como dicen Plano y la Caixa</button>";
 
   // El dinero del banco NO suma a lo que ella debe, y por eso va aparte y
   // dicho: meterlo dentro diría que tiene que pagar 280.197 que no pasan por
@@ -15582,6 +15668,94 @@ function _inmTarjeta(inm){
     "<div id='inm-cuotas-"+_escAud(inm.id)+"'>"+(S._inmAbierto===inm.id?_inmListaCuotas(inm):"")+"</div>"+
   "</div>";
   return h;
+}
+
+// «sale de CUENTA ✏️» de un grupo. Sale de aquí, y lo usan la línea del grupo y
+// "Este mes" cuando una cuota no tiene cuenta (ARREGLO 276).
+function _inmBotonSaleDe(inm,g){
+  var x=_inmCtaDe(inm,{grupo:g});
+  return "<button onclick='_cambiarCtaGrupoInm(\""+_jsAttr(inm.id)+"\",\""+_jsAttr(g)+"\")' style='background:none;border:none;padding:2px 0 0;"+
+    "font-size:10.5px;font-weight:700;cursor:pointer;font-family:inherit;text-align:left;color:"+(x?"var(--tx3)":"var(--avi-tx)")+"'>"+
+    (x?"sale de "+_escAud(x.nombre)+" ✏️":"⚠️ elige de qué cuenta sale ✏️")+"</button>";
+}
+
+// ── CORREGIR EL MONTO DE UNA CUOTA (ARREGLO 276) ────────────────────
+// Sus palabras: "mes a mes las cuotas de Caixa pueden cambiar, debería yo poder
+// editar". Cambia lo que el CALENDARIO espera, no un pago: no mueve ninguna
+// cuenta. Lo que sale de verdad se apunta al pagar.
+//
+// Y ofrece ponerlo también en las siguientes de la misma serie sin pagar: si
+// la Caixa sube la prestación, la de este mes y las que vienen suben juntas, y
+// sin eso el aviso del mes que viene volvería a pedirle el monto viejo —la
+// misma trampa de los 76,48 de la planilla. Lo cambiado queda `aMano`, así que
+// "Actualizar" no se lo vuelve a pisar.
+function editarMontoCuotaInm(id){
+  var c=(S.inmCuotas||[]).find(function(x){return x.id===id;}); if(!c) return;
+  if(c.pagado){ alert("Esta cuota ya está pagada. Deshaz el pago antes de cambiarla."); return; }
+  var inm=_inmDe(c.inmId), sim=_simMon((inm&&inm.moneda)||"BRL");
+  var tx=prompt("¿Cuánto es "+_inmTitulo(c)+" ("+ds(c.iso)+")? ("+sim+")\n\nAhora dice "+f2(c.monto)+".", _comaCab(String(c.monto)));
+  if(tx===null) return;
+  var m=_leerNumero(tx);
+  if(isNaN(m)||m<=0){ alert("No se entendió el monto: \""+tx+"\". No se cambió nada."); return; }
+  m=Math.round(m*100)/100;
+  if(Math.abs(m-(parseFloat(c.monto)||0))<0.005) return;
+  // Las siguientes de la MISMA serie, sin pagar: misma clave sin su número
+  // (viz:caixa-3 → viz:caixa-), mismo grupo, fecha posterior.
+  var serie=(c.clave&&/-\d+$/.test(c.clave))?c.clave.replace(/\d+$/,""):null;
+  var sig=serie?(S.inmCuotas||[]).filter(function(x){
+    return x.id!==c.id && x.inmId===c.inmId && !x.pagado && x.clave && x.clave.indexOf(serie)===0 &&
+      /^\d+$/.test(x.clave.slice(serie.length)) && String(x.iso)>String(c.iso);
+  }):[];
+  var todas=sig.length && confirm("¿Poner también "+sim+" "+f2(m)+" en las "+sig.length+" siguientes sin pagar?\n\n"+
+    "Aceptar = esta y las siguientes.\nCancelar = solo esta ("+ds(c.iso)+").");
+  c.monto=m; c.aMano=true;
+  if(todas) sig.forEach(function(x){ x.monto=m; x.aMano=true; });
+  saveData(); R();
+}
+
+// ── "ESTE MES" (ARREGLO 276) ────────────────────────────────────────
+// Lo que toca pagar, por fecha, con la cuenta de donde sale y si esa cuenta
+// tiene para cubrirlo. Los números salen de _inmMes() y de ningún otro sitio.
+function _inmHtmlMes(inm){
+  var M=_inmMes(inm); if(!M.filas.length) return "";
+  var sim=_simMon(inm.moneda||"BRL"), hoy=td();
+  var tit=(M.esEste?"ESTE MES · ":"EL PRÓXIMO MES CON PAGOS · ")+mesKeyLabel2(M.mes).toUpperCase();
+  var h="<div style='margin-top:12px;background:var(--bg);border:1px solid var(--ln);border-radius:11px;padding:11px 12px 9px'>"+
+    "<div style='display:flex;justify-content:space-between;gap:8px;align-items:baseline'>"+
+      "<div style='font-size:10px;font-weight:800;letter-spacing:.09em;color:var(--tx4)'>"+tit+"</div>"+
+      "<div style='font-size:14px;font-weight:800;white-space:nowrap'>"+sim+" "+f2(M.total)+"</div></div>";
+  M.filas.forEach(function(c){
+    var venc=(c.iso<hoy), dd=_inmDias(c.iso), x=_inmCtaDe(inm,c), grp=_inmGrupoDe(_inmGrupo(c));
+    var cuando=venc?("vencida hace "+Math.abs(dd)+"d"):(dd===0?"HOY":(dd!==null&&dd<=_INM_AVISO_DIAS?"en "+dd+"d":""));
+    h+="<div style='display:flex;justify-content:space-between;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--ln)'>"+
+      "<div style='min-width:0'>"+
+        "<div style='font-size:12.5px;font-weight:700'>"+_escAud(_inmTitulo(c))+"</div>"+
+        "<div style='font-size:10.5px;margin-top:1px;color:"+(venc?"var(--mal-ln)":"var(--tx3)")+"'>"+
+          ds(c.iso)+(cuando?" · "+cuando:"")+" · "+(c.debito?"se debita sola":(_inmGrupo(c)==="caixa"?"cobro de la Caixa":_escAud(grp.como||"pago a mano")))+"</div>"+
+        "<div style='font-size:10.5px;color:"+(x?"var(--tx4)":"var(--avi-tx)")+"'>"+
+          (x?"de "+_escAud(x.nombre):"⚠️ sin cuenta: elígela en «sale de», abajo")+"</div>"+
+      "</div>"+
+      "<div style='text-align:right;white-space:nowrap'>"+
+        // ARREGLO 276: "mes a mes las cuotas de Caixa pueden cambiar, debería
+        // yo poder editar". El ✏️ va al lado del monto, donde lo está mirando.
+        "<button onclick='editarMontoCuotaInm(\""+_jsAttr(c.id)+"\")' style='background:none;border:none;padding:0;cursor:pointer;"+
+          "font-family:inherit;font-size:13px;font-weight:800;color:var(--tx)'>"+f2(c.monto)+" ✏️</button><br>"+
+        "<button onclick='pagarCuotaInm(\""+_jsAttr(c.id)+"\")' style='margin-top:3px;background:none;border:1px solid var(--ln2);"+
+          "border-radius:7px;padding:3px 9px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;color:var(--ok)'>"+
+          (c.debito?"ya debitó":"pagar")+"</button>"+
+      "</div></div>";
+  });
+  // Por cuenta: lo que tiene y lo que sale. Es lo que decide si el débito pasa.
+  M.cuentas.forEach(function(k){
+    var ok=(k.falta<=0);
+    h+="<div style='margin-top:6px;padding:7px 9px;border-radius:8px;border-left:3px solid "+(ok?"var(--ok)":"var(--mal-ln)")+";"+
+       "background:"+(ok?"var(--sup)":"var(--mal-sup)")+";font-size:11.5px;line-height:1.45;color:"+(ok?"var(--tx2)":"var(--mal)")+"'>"+
+       "<b>"+_escAud(k.cuenta.nombre)+"</b> tiene "+sim+" "+f2(k.tiene)+" · salen "+sim+" "+f2(k.sale)+
+       (ok?" · ✅ alcanza":" · <b>⚠️ te faltan "+sim+" "+f2(k.falta)+"</b>")+"</div>";
+  });
+  if(M.sinCuenta>0)
+    h+="<div style='margin-top:6px;font-size:11px;color:var(--avi-tx)'>⚠️ "+sim+" "+f2(M.sinCuenta)+" sin cuenta elegida: no sé si te alcanza.</div>";
+  return h+"</div>";
 }
 
 // Desplegar NO llama a R() (ARREGLO 32): repintar cierra la tarjeta bajo el
@@ -15897,6 +16071,38 @@ function _inmFormCuota(inm){
 // La tarifa de evaluación (4.198,23) y el seguro al contado (54,49) son
 // "despesas devidas até a contratação": entran como cuotas del 03/11. Si ya
 // las pagó, las marca; si no, las ve como vencidas, que es la verdad.
+//
+// ── Y LO QUE DICEN LOS PORTALES EL 05/12 (ARREGLO 276) ──────────────
+// Ella mandó las capturas del portal de Plano & Plano y de la app de la Caixa.
+// El calendario de arriba era el del papel; esto es lo que de verdad se cobra:
+//
+//   Caixa, prestación      día 06, 2.099,99  →  día 13, 2.176,47 (prestación 1,
+//                                              vence el 13/12/2026, débito
+//                                              automático; la app de la Caixa)
+//   Plano, parcela         1.000,00          →  1.142,63 / 1.142,64 (el "valor
+//                                              actualizado" de cada fila)
+//   Plano, parcela anual   2.451,06          →  2.793,37 el 20/12/2027
+//   Documentación          915,26 · 915,33   →  igual
+//
+// - La Caixa ya NO sale de su planilla (_VIZ_CAIXA, retirada): el primer débito
+//   real son 2.176,47 y la planilla decía 2.099,99. Con la planilla, el aviso
+//   "deja ese dinero en la cuenta" la dejaba 76,48 corta. Las 420 van con el
+//   último valor que dio la Caixa; es aproximado (la Caixa reajusta) y al
+//   pagar se apunta lo que debitó.
+// - Plano, con el "valor actualizado", no con la "cantidad a pagar": esa es el
+//   precio con descuento si se adelanta, y cambia cada día.
+// - La parcela del 10/01/2027 y las documentaciones del 10/12/2026 y del
+//   10/01/2027 NO salían en sus capturas, y ella no ha pagado nada más que la
+//   señal. Se quedan, porque están en la confesión de deuda firmada; la de
+//   enero va con 1.142,63, como las demás. Si el portal confirma que empiezan
+//   en febrero, se quitan a mano.
+
+// ARREGLO 276 · las 24 parcelas de Plano como las da su portal el 05/12 ("valor
+// actualizado"). La de enero de 2027 no salía en la captura: va con 1.142,63.
+var _VIZ_PLANO = [
+  1142.63,1142.63,1142.63,1142.63,1142.63,1142.63,1142.63,1142.64,1142.63,1142.64,1142.64,1142.63,   // 2027
+  1142.64,1142.63,1142.64,1142.63,1142.63,1142.63,1142.64,1142.64,1142.63,1142.63,1142.63,1142.63    // 2028
+];
 var _VIZ = {
   nombre:"Apto 1818 · VIZ", vendedor:"Plano & Plano", moneda:"BRL",
   precio:350246.28, tipo:"personal", firmado:"2026-11-03",
@@ -15906,48 +16112,19 @@ var _VIZ = {
     {clave:"tarifa",    grupo:"caixa", concepto:"Tarifa de evaluación",    iso:"2026-11-03", monto:4198.23},
     {clave:"seguro0",   grupo:"caixa", concepto:"Seguro al contado",       iso:"2026-11-03", monto:54.49},
     {clave:"bompag",    grupo:"plano", concepto:"Parcela Bom Pagador",     iso:"2027-02-02", monto:43413.08, condonable:true},
-    {clave:"pro-anual", grupo:"plano", concepto:"Pró-soluto anual",        iso:"2027-12-20", monto:2451.06},
-    {clave:"itbi-12",   grupo:"itbi",  concepto:"ITBI y registro 12 de 12",iso:"2027-11-10", monto:915.33}
+    {clave:"pro-anual", grupo:"plano", concepto:"Parcela anual",           iso:"2027-12-20", monto:2793.37},
+    {clave:"itbi-12",   grupo:"itbi",  concepto:"Documentación 12 de 12",  iso:"2027-11-10", monto:915.33}
   ],
   series:[
-    {clave:"pro",   grupo:"plano", concepto:"Pró-soluto mensual", desde:"2027-01-10", n:24,  monto:1000.00},
-    {clave:"itbi",  grupo:"itbi",  concepto:"ITBI y registro",    desde:"2026-12-10", n:11,  de:12, monto:915.26},
-    // De la planilla de evolución de la Caixa (28/10/2026): cada mes su
-    // encargo —prestación + MIP + DFI + 25 de tarifa—. Es nominal: la Caixa lo
-    // reajusta, y al pagar se apunta lo que debitó de verdad.
-    {clave:"caixa", grupo:"caixa", concepto:"Encargo mensual",    desde:"2026-12-06", n:420, debito:true, montos:"_VIZ_CAIXA"}
+    // ARREGLO 276: el "valor actualizado" de cada fila del portal de Plano.
+    {clave:"pro",   grupo:"plano", concepto:"Parcela mensual",    desde:"2027-01-10", n:24,  montos:_VIZ_PLANO},
+    {clave:"itbi",  grupo:"itbi",  concepto:"Documentación",      desde:"2026-12-10", n:11,  de:12, monto:915.26},
+    // ARREGLO 276: lo que dice la app de la Caixa (prestación 1, 13/12/2026),
+    // no la planilla. Es nominal: la Caixa reajusta, y al pagar se apunta lo
+    // que debitó de verdad.
+    {clave:"caixa", grupo:"caixa", concepto:"Prestación",         desde:"2026-12-13", n:420, debito:true, monto:2176.47}
   ]
 };
-var _VIZ_CAIXA = [
-  2099.99,2099.98,2099.97,2099.96,2099.95,2099.94,2099.93,2099.92,2099.91,2099.90,2099.89,2099.88,2099.86,2099.85,2099.84,
-  2099.83,2099.82,2099.81,2099.80,2099.79,2099.78,2099.76,2099.75,2099.74,2099.73,2099.72,2099.71,2099.69,2099.68,2099.67,
-  2106.00,2105.99,2105.97,2105.95,2105.94,2105.92,2105.91,2105.89,2105.87,2105.86,2105.84,2105.82,2105.81,2105.79,2105.77,
-  2105.76,2105.74,2105.72,2105.70,2105.69,2105.67,2105.65,2105.63,2105.61,2105.60,2105.58,2105.56,2105.54,2105.52,2105.50,
-  2105.48,2105.46,2105.45,2105.43,2105.41,2105.39,2105.37,2105.35,2105.33,2105.31,2105.29,2105.27,2105.24,2105.22,2105.20,
-  2105.18,2105.16,2105.14,2105.12,2105.10,2105.07,2105.05,2105.03,2105.01,2104.99,2104.96,2104.94,2104.92,2104.89,2104.87,
-  2114.39,2114.36,2114.33,2114.30,2114.27,2114.24,2114.20,2114.17,2114.14,2114.11,2114.07,2114.04,2114.00,2113.97,2113.94,
-  2113.90,2113.87,2113.83,2113.80,2113.76,2113.73,2113.69,2113.65,2113.62,2113.58,2113.54,2113.51,2113.47,2113.43,2113.40,
-  2113.36,2113.32,2113.28,2113.24,2113.20,2113.16,2113.12,2113.08,2113.04,2113.00,2112.96,2112.92,2112.88,2112.84,2112.80,
-  2112.75,2112.71,2112.67,2112.63,2112.58,2112.54,2112.49,2112.45,2112.41,2112.36,2112.32,2112.27,2112.22,2112.18,2112.13,
-  2137.00,2136.92,2136.84,2136.76,2136.68,2136.60,2136.51,2136.43,2136.35,2136.26,2136.18,2136.09,2136.01,2135.92,2135.83,
-  2135.75,2135.66,2135.57,2135.48,2135.39,2135.30,2135.21,2135.12,2135.02,2134.93,2134.84,2134.74,2134.65,2134.55,2134.46,
-  2134.36,2134.26,2134.16,2134.06,2133.96,2133.86,2133.76,2133.66,2133.56,2133.46,2133.35,2133.25,2133.14,2133.04,2132.93,
-  2132.82,2132.71,2132.61,2132.50,2132.39,2132.28,2132.16,2132.05,2131.94,2131.82,2131.71,2131.59,2131.48,2131.36,2131.24,
-  2157.00,2156.83,2156.65,2156.47,2156.29,2156.11,2155.93,2155.75,2155.56,2155.38,2155.19,2155.00,2154.81,2154.62,2154.43,
-  2154.24,2154.04,2153.84,2153.65,2153.45,2153.25,2153.05,2152.84,2152.64,2152.43,2152.23,2152.02,2151.81,2151.60,2151.38,
-  2151.17,2150.95,2150.74,2150.52,2150.30,2150.08,2149.85,2149.63,2149.40,2149.18,2148.95,2148.72,2148.48,2148.25,2148.01,
-  2147.78,2147.54,2147.30,2147.06,2146.81,2146.57,2146.32,2146.07,2145.82,2145.57,2145.32,2145.06,2144.80,2144.54,2144.28,
-  2198.04,2197.57,2197.09,2196.61,2196.12,2195.64,2195.15,2194.65,2194.15,2193.65,2193.15,2192.64,2192.13,2191.61,2191.09,
-  2190.57,2190.05,2189.52,2188.98,2188.45,2187.91,2187.36,2186.82,2186.27,2185.71,2185.15,2184.59,2184.02,2183.45,2182.88,
-  2182.30,2181.72,2181.13,2180.55,2179.95,2179.35,2178.75,2178.15,2177.54,2176.92,2176.30,2175.68,2175.05,2174.42,2173.79,
-  2173.15,2172.50,2171.86,2171.20,2170.55,2169.88,2169.22,2168.55,2167.87,2167.19,2166.51,2165.82,2165.12,2164.42,2163.72,
-  2179.03,2178.18,2177.33,2176.48,2175.62,2174.75,2173.87,2172.99,2172.11,2171.22,2170.32,2169.42,2168.51,2167.59,2166.67,
-  2165.74,2164.80,2163.86,2162.92,2161.96,2161.00,2160.03,2159.06,2158.08,2157.09,2156.10,2155.10,2154.09,2153.08,2152.06,
-  2151.03,2149.99,2148.95,2147.90,2146.85,2145.78,2144.71,2143.64,2142.55,2141.46,2140.36,2139.25,2138.14,2137.01,2135.88,
-  2134.74,2133.60,2132.45,2131.28,2130.12,2128.94,2127.75,2126.56,2125.36,2124.15,2122.93,2121.71,2120.47,2119.23,2117.98,
-  2144.92,2142.77,2140.61,2138.43,2136.23,2134.02,2131.80,2129.55,2127.30,2125.03,2122.74,2120.44,2118.12,2115.79,2113.44,
-  2111.07,2108.69,2106.29,2103.88,2101.45,2099.00,2096.54,2094.06,2091.56,2089.05,2086.52,2083.97,2081.40,2078.82,2050.92
-];
 // Las cuotas del contrato firmado, en UN sitio: las leen cargarContratoViz()
 // (contrato nuevo) y _vizPlan() (actualizar uno viejo). Escritas dos veces,
 // un día meter el contrato y actualizarlo darían calendarios distintos.
@@ -15956,7 +16133,7 @@ var _VIZ_CAIXA = [
 function _vizCuotasNuevas(){
   var out=_VIZ.cuotas.map(function(c){ return JSON.parse(JSON.stringify(c)); });
   _VIZ.series.forEach(function(sr){
-    var base=new Date(sr.desde+"T00:00:00"), montos=(sr.montos==="_VIZ_CAIXA")?_VIZ_CAIXA:null;
+    var base=new Date(sr.desde+"T00:00:00"), montos=sr.montos||null;
     for(var i=0;i<sr.n;i++){
       var f=_sumarMeses(new Date(base.getTime()), i);
       out.push({clave:sr.clave+"-"+(i+1), grupo:sr.grupo, debito:!!sr.debito,
@@ -15990,7 +16167,26 @@ function _vizPlan(inm){
   var cs=_inmCuotasDe(inm.id), tiene={}, quitar=[], ajustar=[], avisos=[];
   var plant={}; _vizCuotasNuevas().forEach(function(t){ plant[t.clave]=t; });
   cs.forEach(function(c){
-    if(c.clave && /^viz:/.test(c.clave)){ tiene[c.clave.slice(4)]=true; return; }
+    if(c.clave && /^viz:/.test(c.clave)){
+      var kv=c.clave.slice(4), tv=plant[kv];
+      tiene[kv]=true;
+      // ARREGLO 276: una cuota del calendario SIN pagar sigue al calendario.
+      // Antes, una vez metida, ya no se volvía a mirar, así que corregir los
+      // montos (Plano a 1.142,63, la Caixa al día 13) no le llegaba nunca.
+      // Lo pagado no se toca (salió de verdad y tiene su egreso), y lo que ella
+      // corrigió a mano con ✏️ tampoco (aMano): si no, "Actualizar" le
+      // devolvería el número que ella acaba de cambiar.
+      if(tv && !c.pagado && !c.aMano){
+        var cv={};
+        if(Math.abs((parseFloat(c.monto)||0)-tv.monto)>=0.005) cv.monto=tv.monto;
+        if(c.iso!==tv.iso) cv.iso=tv.iso;
+        if(String(c.concepto||"")!==tv.concepto) cv.concepto=tv.concepto;
+        if((c.grupo||"")!==tv.grupo) cv.grupo=tv.grupo;
+        if(!!c.debito!==!!tv.debito) cv.debito=!!tv.debito;
+        if(Object.keys(cv).length) ajustar.push({c:c, cambios:cv, t:tv, cal:true});
+      }
+      return;
+    }
     var cn=String(c.concepto||"");
     var k = /^señal$/i.test(cn) ? "senal"
           : /^financiamiento caixa$/i.test(cn) ? "caixa-fin"
@@ -16020,26 +16216,50 @@ function _vizPlan(inm){
 function _vizPendiente(plan){
   return !!plan && (plan.nuevas.length>0 || plan.quitar.length>0 || plan.ajustar.length>0);
 }
+// La cuenta Caixa de ella, si hay UNA sola en esa moneda con "caixa" en el
+// nombre (ARREGLO 276: "Caixa dice saldo Caixa jhoselin… lo de Plano seguro lo
+// haré desde la Caixa también"). Con dos o ninguna no se adivina: se elige con
+// "sale de" en la tarjeta.
+function _ctaCaixaInm(mon){
+  var l=(S.cuentas||[]).filter(function(x){ return x.activa!==false && x.moneda===mon && /caixa/i.test(x.nombre||""); });
+  return l.length===1 ? l[0] : null;
+}
 function actualizarContratoViz(id){
   var inm=_inmDe(id), plan=_vizPlan(inm);
   if(!plan){ alert("Este inmueble no es el del VIZ."); return; }
   if(!_vizPendiente(plan)){
-    alert("Ya está al día con el contrato firmado."); return;
+    alert("Ya está al día con lo que dicen Plano & Plano y la Caixa."); return;
   }
   var sim=_simMon(inm.moneda||"BRL");
   var suma=function(l,f){ var t=0; l.forEach(function(x){ t+=(parseFloat(f(x))||0); }); return t; };
-  var txt="📄 ACTUALIZAR AL CONTRATO FIRMADO DEL 03/11\n\n";
+  var txt="📄 PONER EL CALENDARIO COMO DICEN PLANO & PLANO Y LA CAIXA\n\n";
   if(plan.quitar.length)
     txt+="Se QUITAN "+plan.quitar.length+" cuotas viejas sin pagar ("+sim+" "+f2(suma(plan.quitar,function(c){return c.monto;}))+
          "): las 24 de 1.152,44 y la anual de 2.455,42, que salían de la propuesta.\n\n";
-  plan.ajustar.forEach(function(a){
+  // Las que vienen del contrato del 134 (pocas) se dicen una por una.
+  var viejas=plan.ajustar.filter(function(a){ return !a.cal; });
+  viejas.forEach(function(a){
     var cb=a.cambios, d=[];
     if(cb.monto!==undefined) d.push(f2(a.c.monto)+" → "+f2(cb.monto));
     if(cb.iso) d.push(ds(a.c.iso)+" → "+ds(cb.iso));
     if(cb.pagado) d.push("la Caixa ya se la pagó a Plano al firmar");
     if(d.length) txt+="Se CORRIGE "+a.c.concepto+": "+d.join(" · ")+"\n";
   });
-  if(plan.ajustar.some(function(a){return a.cambios.monto!==undefined||a.cambios.iso||a.cambios.pagado;})) txt+="\n";
+  if(viejas.some(function(a){return a.cambios.monto!==undefined||a.cambios.iso||a.cambios.pagado;})) txt+="\n";
+  // ARREGLO 276: las del calendario son cientos (420 de la Caixa): se dicen por
+  // grupo, con lo que suman antes y después. Una línea por cuota no cabría.
+  var cal=plan.ajustar.filter(function(a){ return a.cal; });
+  if(cal.length){
+    txt+="Se CORRIGEN "+cal.length+" cuotas sin pagar:\n";
+    _INM_GRUPOS.forEach(function(g){
+      var l=cal.filter(function(a){ return (a.cambios.grupo||a.c.grupo)===g.k; });
+      if(!l.length) return;
+      var antes=suma(l,function(a){return a.c.monto;}), desp=suma(l,function(a){return a.cambios.monto!==undefined?a.cambios.monto:a.c.monto;});
+      var dia=l.some(function(a){return a.cambios.iso;}) ? " · ahora el día "+String(l[0].t.iso).slice(8,10) : "";
+      txt+="· "+g.nom+": "+l.length+(Math.abs(desp-antes)>=0.005?" · "+sim+" "+f2(antes)+" → "+f2(desp):" · solo el nombre")+dia+"\n";
+    });
+    txt+="\n";
+  }
   if(plan.nuevas.length){
     txt+="Se AÑADEN "+plan.nuevas.length+" cuotas:\n";
     _INM_GRUPOS.forEach(function(g){
@@ -16048,8 +16268,13 @@ function actualizarContratoViz(id){
     });
     txt+="\n";
   }
-  txt+="Lo que ya pagaste no se toca. Las 24 de Plano van con los 1.000 del documento: el boleto trae INCC e interés encima, "+
-       "y al pagar te pregunto el monto de verdad.\n\n";
+  // De qué cuenta sale: si hay UNA cuenta Caixa y el grupo no tiene ya la suya.
+  var cx=_ctaCaixaInm(inm.moneda||"BRL"), ponerCta=[];
+  if(cx) ["plano","itbi","caixa"].forEach(function(g){ if(!(inm.ctaGrupo&&inm.ctaGrupo[g])) ponerCta.push(g); });
+  if(ponerCta.length)
+    txt+="Plano, la documentación y la Caixa salen de \""+cx.nombre+"\" (lo cambias en «sale de», en la tarjeta).\n\n";
+  txt+="Lo que ya pagaste no se toca, ni lo que corregiste a mano. Los montos son los que dan hoy los portales: "+
+       "al pagar te pregunto lo que salió de verdad.\n\n";
   if(plan.avisos.length) txt+="⚠️ "+plan.avisos.length+" cuota(s) vieja(s) ya pagada(s) se quedan como están: revísalas.\n\n";
   txt+="¿Seguir?";
   if(!confirm(txt)) return;
@@ -16058,11 +16283,12 @@ function actualizarContratoViz(id){
   S.inmCuotas=(S.inmCuotas||[]).filter(function(c){ return !fuera[c.id]; });
   plan.ajustar.forEach(function(a){ Object.keys(a.cambios).forEach(function(k){ a.c[k]=a.cambios[k]; }); });
   plan.nuevas.forEach(function(t){ S.inmCuotas.push(_vizCuotaDe(inm.id,t)); });
+  if(ponerCta.length){ inm.ctaGrupo=inm.ctaGrupo||{}; ponerCta.forEach(function(g){ inm.ctaGrupo[g]=cx.id; }); }
   inm.precio=_VIZ.precio; inm.contratoFirmado=_VIZ.firmado;
   S._inmAbierto=inm.id;
   saveData(); R();
   alert("✅ Listo: "+_inmCuotasDe(inm.id).length+" cuotas.\n\n"+
-        "La tarifa de evaluación y el seguro al contado salen como vencidas del 03/11: si ya los pagaste, márcalos pagados.");
+        "Arriba de la tarjeta tienes lo de este mes, con la cuenta de donde sale y si te alcanza.");
 }
 
 function cargarContratoViz(){
@@ -16070,13 +16296,16 @@ function cargarContratoViz(){
   if(!confirm("🏠 METER EL CONTRATO DEL VIZ (firmado el 03/11)\n\n"+
      "Apto 1818, Torre A · Plano & Plano\nPrecio R$ 350.246,28\n\n"+
      "Se crean "+nuevas.length+" cuotas: la señal, el financiamiento de la Caixa (ya pagado por el banco), "+
-     "la Bom Pagador, el pró-soluto de Plano (24 × 1.000 + 2.451,06), el ITBI y registro (12) "+
-     "y los 420 encargos de la Caixa.\n\n¿Seguir?")) return;
+     "la Bom Pagador, la parcela de Plano (24 × 1.142,63 + la anual de 2.793,37), la documentación (12) "+
+     "y las 420 prestaciones de la Caixa (2.176,47, el día 13).\n\n¿Seguir?")) return;
   var inm={id:"inm_"+_newUid(), nombre:_VIZ.nombre, vendedor:_VIZ.vendedor,
     moneda:_VIZ.moneda, precio:_VIZ.precio, tipo:_VIZ.tipo, cuentaId:"", nota:"", contratoFirmado:_VIZ.firmado};
   S.inmuebles=S.inmuebles||[]; S.inmuebles.push(inm);
   S.inmCuotas=S.inmCuotas||[];
   nuevas.forEach(function(t){ S.inmCuotas.push(_vizCuotaDe(inm.id,t)); });
+  // ARREGLO 276: los tres grupos salen de su cuenta Caixa, si hay una sola.
+  var cx=_ctaCaixaInm(inm.moneda);
+  if(cx) inm.ctaGrupo={plano:cx.id, itbi:cx.id, caixa:cx.id};
   S._inmAbierto=inm.id;
   saveData(); R();
   alert("✅ Listo: "+_inmCuotasDe(inm.id).length+" cuotas.\n\n"+

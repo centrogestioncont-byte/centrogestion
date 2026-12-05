@@ -4762,6 +4762,31 @@ letra B5 de la Caixa. Son **462 cuotas** (7 sueltas + 24 + 11 + 420).
   Rojo a 3 días o vencida. La del banco no avisa.
 - **Sin clave nueva que sincronizar**: todo va en `inmuebles` e `inmCuotas`.
 
+### Los montos de los PORTALES, de qué cuenta sale y "Este mes" (ARREGLO 276)
+
+Con las capturas de su portal de Plano y de la app de la Caixa del 05/12:
+Caixa el **día 13** por **2.176,47** (no el 06 por 2.099,99 de la planilla, que
+la dejaba 76,48 corta), Plano a **1.142,63** (el "valor actualizado", no los
+1.000 del papel ni la "cantidad a pagar", que es el precio adelantando) y la
+anual a **2.793,37**. "ITBI y registro" pasa a llamarse **Documentación**, de
+Plano; la clave sigue siendo `itbi`.
+
+- **Una cuota del calendario SIN pagar sigue al calendario** (`_vizPlan`, con
+  `cal:true`). Lo pagado no se toca, y lo corregido a mano tampoco (`aMano`).
+- **De qué cuenta sale, en UN sitio** (`_inmCtaDe`): cuota → grupo
+  (`inm.ctaGrupo`, «sale de ✏️» en la tarjeta) → inmueble, solo en su moneda.
+  Lo leen "Este mes", los avisos y pagar. Pagar una vez desde otra cuenta no
+  cambia la del grupo. Al actualizar, si hay **una** cuenta con "caixa" en el
+  nombre, los tres grupos salen de ella (lo pidió: Plano también desde la Caixa).
+- **"Este mes"** (`_inmMes`): lo vencido y lo del mes, sin banco ni
+  condonable, y por cuenta lo que tiene y lo que sale. Con el mes al día, enseña
+  el siguiente con pagos.
+- **✏️ en el monto** (`editarMontoCuotaInm`): la Caixa cambia cada mes. Corrige
+  lo que espera el calendario, no mueve ninguna cuenta, y ofrece ponerlo en las
+  siguientes de la misma serie sin pagar.
+- **Las tres que no salían en el portal** (parcela del 10/01/2027, documentación
+  del 10/12/2026 y del 10/01/2027) se quedan: están en la confesión firmada.
+
 
 ---
 
