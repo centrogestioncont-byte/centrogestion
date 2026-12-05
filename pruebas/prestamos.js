@@ -50,7 +50,7 @@ function sacarConstante(nombre) {
   }
   throw new Error("la constante " + nombre + " no termina en ';'");
 }
-const CONSTANTES = ["_TARIFA_BANCO_VES", "_APROX_LS", "_COLCHON_DEF", "_SIN_APROX", "_UMBRAL_BS_DEF", "_SIN_BS", "_UMBRAL_BRL_DEF", "_SIN_BRL", "_RUTA_DE", "CG_BASE", "_PODA_CATS", "_MOTIVOS_AJUSTE", "_MERCADO", "_AVISO_UMBRAL", "_MERCADO_MONTO_DEF", "_VIZ", "_VIZ_CAIXA", "_INM_GRUPOS", "_INM_AVISO_ROJO", "_INM_A_LA_VISTA", "_SIM_MON", "_INM_AVISO_DIAS", "_DIAS_NORMAL_BS", "_TASA_OP_FRESCA_MS",
+const CONSTANTES = ["_TARIFA_BANCO_VES", "_APROX_LS", "_COLCHON_DEF", "_SIN_APROX", "_UMBRAL_BS_DEF", "_SIN_BS", "_UMBRAL_BRL_DEF", "_SIN_BRL", "_RUTA_DE", "CG_BASE", "_PODA_CATS", "_MOTIVOS_AJUSTE", "_MERCADO", "_AVISO_UMBRAL", "_MERCADO_MONTO_DEF", "_VIZ_PLANO", "_VIZ", "_INM_GRUPOS", "_INM_AVISO_ROJO", "_INM_A_LA_VISTA", "_SIM_MON", "_INM_AVISO_DIAS", "_DIAS_NORMAL_BS", "_TASA_OP_FRESCA_MS",
                     "_BIN_COLS_C2C", "_BIN_COLS_TX", "_BIN_CONV_SEG", "MONEDAS_COMPRA", "MONEDAS_VENTA",
                     "MIN_DIAS_PRIMERA_CUOTA", "_MERGE_FIELDS", "_MERGE_ID_FIELD",
                     "_MERGE_OBJETOS", "_MERGE_BLOQUES", "_MERGE_HISTORIAL", "_RATE_LIMITS",
@@ -89,6 +89,8 @@ const NECESARIAS = ["_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFue
                     "_cgSoltar", "_montoMercado",
                     "_inmResumen", "_inmCuotasDe", "_inmDe", "_inmDias", "_avisosInmueble", "_simMon",
                     "_inmGrupo", "_inmGrupoDe", "_inmTitulo", "_vizCuotasNuevas", "_esInmViz", "_vizPlan", "_vizPendiente",
+                    // ARREGLO 276
+                    "_inmCtaDe", "_inmMes", "_ctaCaixaInm", "editarMontoCuotaInm", "_leerNumero", "_comaCab",
                     "_motivoPub",
                     "_apuntarAvisoParaPush", "_htmlAvisosTelefono", "_pushSoportado",
                     "_cgPublicar", "_pieFlyer", "_refrescarTasasTodo",
@@ -11116,20 +11118,29 @@ console.log("\nARREGLO 134 · el apartamento y su cronograma");
      "el financiamiento son 279.882,14, ya pagado por el banco al firmar", fin && fin.monto);
   const bp = T.find(function(t){return t.condonable;});
   ok(bp && Math.abs(bp.monto-43413.08)<1e-9, "la Bom Pagador sigue en 43.413,08, condonable");
+  // ARREGLO 276: los montos ya no son los del papel (24 × 1.000 + 2.451,06 =
+  // 26.451,06, la deuda confesada) sino el "valor actualizado" del portal de
+  // Plano el 05/12, con INCC e interés dentro.
   const pro = de("pro-").filter(function(t){return t.clave!=="pro-anual";});
-  ok(pro.length===24 && pro.every(function(t){return t.monto===1000;}) && pro[0].iso==="2027-01-10" && pro[23].iso==="2028-12-10",
-     "pró-soluto: 24 × 1.000 del 10/01/2027 al 10/12/2028", pro.length);
-  ok(Math.abs(sum(de("pro-"))-26451.06)<0.005, "y con la anual suma la deuda confesada, 26.451,06", sum(de("pro-")));
-  ok(Math.abs(500+43413.08+sum(de("pro-"))-70364.14)<0.005,
-     "señal + Bom Pagador + pró-soluto = los 70.364,14 de recursos propios del contrato de la Caixa");
+  ok(pro.length===24 && pro.every(function(t){return t.monto===1142.63||t.monto===1142.64;}) && pro[0].iso==="2027-01-10" && pro[23].iso==="2028-12-10",
+     "parcela de Plano: 24 × 1.142,63/64 del 10/01/2027 al 10/12/2028, como el portal", pro.length);
+  ok(pro[7].monto===1142.64 && pro[9].monto===1142.64 && pro[12].monto===1142.64 && pro[23].monto===1142.63,
+     "y con los céntimos de cada fila de su captura (ago, oct 2027 y ene 2028 en .64)");
+  const anu = T.find(function(t){return t.clave==="pro-anual";});
+  ok(anu && anu.monto===2793.37 && anu.iso==="2027-12-20", "la anual, 2.793,37 el 20/12/2027");
+  ok(Math.abs(sum(de("pro-"))-30216.56)<0.005, "la parcela con la anual suma 30.216,56", sum(de("pro-")));
   const itbi = de("itbi-").slice().sort(function(a,b){ return a.iso<b.iso?-1:1; });
   ok(itbi.length===12 && itbi[0].iso==="2026-12-10" && itbi[11].iso==="2027-11-10" && Math.abs(sum(itbi)-10983.19)<0.005,
-     "ITBI y registro: 12 parcelas del 10/12/2026 al 10/11/2027, 10.983,19", sum(itbi));
+     "documentación: 12 parcelas del 10/12/2026 al 10/11/2027, 10.983,19", sum(itbi));
+  ok(itbi.every(function(t){return /^Documentación/.test(t.concepto) && t.grupo==="itbi";}),
+     "y se llama Documentación, en el grupo de siempre (la clave itbi no cambia)");
   const cx = de("caixa-").filter(function(t){return t.clave!=="caixa-fin";});
-  ok(cx.length===420 && cx[0].iso==="2026-12-06" && cx[419].iso==="2061-11-06" && Math.abs(cx[0].monto-2099.99)<1e-9,
-     "Caixa: 420 encargos del 06/12/2026 al 06/11/2061, el primero 2.099,99", cx.length);
+  // ARREGLO 276: la app de la Caixa dice prestación 1 el 13/12/2026 por
+  // 2.176,47. La planilla (día 06, 2.099,99) la dejaba 76,48 corta.
+  ok(cx.length===420 && cx[0].iso==="2026-12-13" && cx[419].iso==="2061-11-13" && cx.every(function(t){return t.monto===2176.47;}),
+     "Caixa: 420 prestaciones del 13/12/2026 al 13/11/2061, de 2.176,47", cx.length);
   ok(cx.every(function(t){return t.debito && t.grupo==="caixa";}), "y todos van como débito automático de la Caixa");
-  ok(Math.abs(sum(cx)-896520.20)<0.005, "los 420 suman lo de la planilla, 896.520,20", sum(cx));
+  ok(Math.abs(sum(cx)-914117.40)<0.005, "las 420 suman 914.117,40", sum(cx));
   ok(T.length===7+24+11+420 && T.length===462, "462 cuotas en total", T.length);
   ok(new Set(T.map(function(t){return t.clave;})).size===T.length, "y cada una con su clave, sin repetir");
 
@@ -11143,8 +11154,8 @@ console.log("\nARREGLO 134 · el apartamento y su cronograma");
      "el banco y la condonable siguen aparte");
   var gsum=0; Object.keys(R1.grupos).forEach(function(k){ gsum+=R1.grupos[k].falta; });
   ok(Math.abs(gsum-R1.falta)<0.005, "lo que falta por grupo suma lo que falta arriba", gsum+" vs "+R1.falta);
-  ok(Math.abs(R1.grupos.itbi.falta-10983.19)<0.005 && Math.abs(R1.grupos.plano.falta-(500+26451.06))<0.005,
-     "ITBI 10.983,19 y Plano 26.951,06 (señal + pró-soluto)", R1.grupos.plano.falta);
+  ok(Math.abs(R1.grupos.itbi.falta-10983.19)<0.005 && Math.abs(R1.grupos.plano.falta-(500+30216.56))<0.005,
+     "documentación 10.983,19 y Plano 30.716,56 (señal + parcelas)", R1.grupos.plano.falta);
   S.inmCuotas[0].pagado=true; S.inmCuotas[0].montoPagado=500;
   var R2=F._inmResumen(S.inmuebles[0]);
   ok(Math.abs(R2.pagado-500)<0.005 && Math.abs(R2.falta-(R1.falta-500))<0.005,
@@ -11210,9 +11221,9 @@ console.log("\nARREGLO 265 · el contrato firmado, actualizar sin perder lo paga
   ok(A.length===4, "avisa de las 3 que vienen en 10 días y de la vencida, no de la del mes siguiente ni la del banco", A.length);
   ok(A.some(function(a){return /Caixa debita/.test(a.msg) && /deja ese dinero en la cuenta/.test(a.msg) && a.urg===1;}),
      "la Caixa dice que deja el dinero en la cuenta, en rojo a 2 días");
-  ok(A.some(function(a){return /Plano & Plano/.test(a.msg) && /Portal del Cliente/.test(a.msg) && a.urg===0;}),
+  ok(A.some(function(a){return /Plano & Plano/.test(a.msg) && /app de Plano & Plano/.test(a.msg) && a.urg===0;}),
      "la de Plano dice dónde se saca el boleto");
-  ok(A.some(function(a){return /ITBI/.test(a.msg);}), "y la del ITBI también sale, el mismo día que la de Plano");
+  ok(A.some(function(a){return /ITBI/.test(a.msg);}), "y la de la documentación también sale, el mismo día que la de Plano");
   ok(A.some(function(a){return /venció hace 15 días/.test(a.msg) && a.urg===1;}), "la vencida va en rojo");
 
   // ── Pagar: la cuenta y el monto se eligen al pagar ────────────────
@@ -11228,6 +11239,138 @@ console.log("\nARREGLO 265 · el contrato firmado, actualizar sin perder lo paga
   ok(!/\bR\(\)/.test(vb) && /S\._inmVer/.test(vb), "abrir un año o las pagadas no llama a R() y queda en S (ARREGLO 32 y 165)");
   ok(/_inmResumen\(inm\)\.grupos/.test(sinComentarios(sacarFuncion("_inmBloqueGrupo"))),
      "lo que falta de cada grupo se lee del resumen, no se vuelve a sumar");
+}
+
+// ══════════════════════════════════════════════════════════════════════
+console.log("\nARREGLO 276 · el calendario como los portales, de qué cuenta sale y 'Este mes'");
+{
+  const _cuentasAntes=S.cuentas, _alertAntes=global.alert;
+  const T = F._vizCuotasNuevas();
+  const cdc = {}; T.forEach(function(t){ cdc[t.clave]=t; });
+  // ── Actualizar sigue al calendario en lo NO pagado ──────────────────
+  // Antes una cuota con clave viz: ya no se volvía a mirar, así que corregir
+  // los montos no le llegaba nunca.
+  S.cuentas=[{id:"cx",nombre:"CAIXA JHOSELIN",moneda:"BRL",saldo:2500,activa:true},
+             {id:"pb",nombre:"PAGBANK",moneda:"BRL",saldo:100,activa:true},
+             {id:"bv",nombre:"BANCO VZLA",moneda:"VES",saldo:9e6,activa:true}];
+  S.inmuebles=[{id:"i1",nombre:"Apto 1818 · VIZ",vendedor:"Plano & Plano",moneda:"BRL",precio:350246.28,tipo:"personal",cuentaId:""}];
+  S.inmCuotas=T.map(function(t,i){ return {id:"c"+i,inmId:"i1",concepto:t.concepto,iso:t.iso,monto:t.monto,grupo:t.grupo,
+    clave:"viz:"+t.clave,debito:!!t.debito,banco:!!t.banco,condonable:!!t.condonable,pagado:!!t.alFirmar}; });
+  const q = function(k){ return S.inmCuotas.find(function(c){return c.clave==="viz:"+k;}); };
+  ok(!F._vizPendiente(F._vizPlan(S.inmuebles[0])), "con el calendario de hoy no hay nada que actualizar");
+  // Así lo dejó el ARREGLO 265: la Caixa el 06 por 2.099,99 y Plano a 1.000.
+  q("caixa-1").iso="2026-12-06"; q("caixa-1").monto=2099.99; q("caixa-1").concepto="Encargo mensual 1 de 420";
+  q("caixa-2").iso="2027-01-06"; q("caixa-2").monto=2099.98;
+  q("pro-1").monto=1000; q("pro-1").concepto="Pró-soluto mensual 1 de 24";
+  q("pro-2").monto=1000; q("pro-2").pagado=true; q("pro-2").montoPagado=1000;     // pagada: no se toca
+  q("pro-3").monto=1000; q("pro-3").aMano=true;                                    // corregida a mano: no se toca
+  q("itbi-1").concepto="ITBI y registro 1 de 12";
+  const P = F._vizPlan(S.inmuebles[0]);
+  const ids = P.ajustar.map(function(a){return a.c.clave;}).sort().join();
+  ok(ids==="viz:caixa-1,viz:caixa-2,viz:itbi-1,viz:pro-1", "se corrigen las 4 sin pagar que difieren, y solo esas", ids);
+  ok(P.ajustar.every(function(a){return a.cal;}), "marcadas como del calendario (para el resumen por grupo)");
+  const aj={}; P.ajustar.forEach(function(a){ aj[a.c.clave]=a.cambios; });
+  ok(aj["viz:caixa-1"].iso==="2026-12-13" && aj["viz:caixa-1"].monto===2176.47 && aj["viz:caixa-1"].concepto==="Prestación 1 de 420",
+     "la Caixa pasa al 13, a 2.176,47 y se llama Prestación");
+  ok(aj["viz:pro-1"].monto===1142.63 && aj["viz:pro-1"].concepto==="Parcela mensual 1 de 24", "Plano a 1.142,63 y se llama Parcela");
+  ok(aj["viz:itbi-1"].concepto==="Documentación 1 de 12" && aj["viz:itbi-1"].monto===undefined, "la documentación solo cambia de nombre");
+  ok(q("caixa-1").monto===2099.99, "_vizPlan no toca nada");
+  P.ajustar.forEach(function(a){ Object.keys(a.cambios).forEach(function(k){ a.c[k]=a.cambios[k]; }); });
+  ok(!F._vizPendiente(F._vizPlan(S.inmuebles[0])), "aplicado, la segunda vez no hay nada");
+  ok(q("pro-2").monto===1000 && q("pro-3").monto===1000, "lo pagado y lo corregido a mano siguen como estaban");
+  const sav = sinComentarios(sacarFuncion("saveCuotaInm"));
+  ok(/aMano:/.test(sav), "editar el monto o la fecha de una cuota del calendario la marca aMano");
+
+  // ── La cuenta Caixa, si hay UNA ─────────────────────────────────────
+  ok(F._ctaCaixaInm("BRL").id==="cx", "encuentra su cuenta Caixa en reales");
+  S.cuentas.push({id:"cx2",nombre:"Caixa poupança",moneda:"BRL",saldo:0,activa:true});
+  ok(F._ctaCaixaInm("BRL")===null, "con dos cuentas Caixa no adivina");
+  S.cuentas.pop();
+  const act = sinComentarios(sacarFuncion("actualizarContratoViz"));
+  ok(/_ctaCaixaInm\(/.test(act) && /if\(!\(inm\.ctaGrupo&&inm\.ctaGrupo\[g\]\)\)/.test(act),
+     "actualizar pone la Caixa solo en los grupos que no tienen ya su cuenta");
+
+  // ── De qué cuenta sale: cuota → grupo → inmueble, y en su moneda ────
+  const inm=S.inmuebles[0];
+  inm.ctaGrupo={caixa:"cx", plano:"bv"};                 // plano apunta a una cuenta en bolívares
+  ok(F._inmCtaDe(inm,{grupo:"caixa"}).id==="cx", "el grupo manda");
+  ok(F._inmCtaDe(inm,{grupo:"caixa",cuentaId:"pb"}).id==="pb", "la cuenta puesta en la cuota manda sobre la del grupo");
+  ok(F._inmCtaDe(inm,{grupo:"plano"})===null, "una cuenta en otra moneda no vale");
+  inm.cuentaId="pb";
+  ok(F._inmCtaDe(inm,{grupo:"plano"}).id==="pb", "y entonces cae en la del inmueble");
+  inm.cuentaId="";
+  const pag = sinComentarios(sacarFuncion("pagarCuotaInm"));
+  ok(/_inmCtaDe\(inm,c\)/.test(pag), "pagar propone la MISMA cuenta que 'Este mes'");
+  ok(/if\(!inm\.ctaGrupo\[g\]\) inm\.ctaGrupo\[g\]=cuenta\.id/.test(pag),
+     "pagar una vez desde otra cuenta no cambia la cuenta fija del grupo");
+  ok(/_inmCtaDe\(inm,c\)/.test(sinComentarios(sacarFuncion("_avisosInmueble"))), "el aviso del débito dice en qué cuenta dejar el dinero");
+
+  // ── "Este mes" ─────────────────────────────────────────────────────
+  const hoy=new Date(); const iso=function(d){ var x=new Date(hoy.getTime()+d*86400000); return x.getFullYear()+"-"+String(x.getMonth()+1).padStart(2,"0")+"-"+String(x.getDate()).padStart(2,"0"); };
+  const mes=F.td().slice(0,7);
+  const sig=(function(){ var y=+mes.slice(0,4), m=+mes.slice(5,7)+1; if(m>12){m=1;y++;} return y+"-"+String(m).padStart(2,"0")+"-15"; })();
+  const sig2=(function(){ var y=+sig.slice(0,4), m=+sig.slice(5,7)+1; if(m>12){m=1;y++;} return y+"-"+String(m).padStart(2,"0")+"-15"; })();
+  S.inmuebles=[{id:"i2",nombre:"Apto",moneda:"BRL",ctaGrupo:{caixa:"cx",itbi:"cx"}}];
+  S.inmCuotas=[
+    {id:"a",inmId:"i2",concepto:"Prestación 1",iso:mes+"-28",monto:2176.47,grupo:"caixa",debito:true},
+    {id:"b",inmId:"i2",concepto:"Documentación 1",iso:mes+"-01",monto:915.26,grupo:"itbi"},
+    {id:"c",inmId:"i2",concepto:"Tarifa",iso:iso(-60),monto:4198.23,grupo:"caixa"},
+    {id:"d",inmId:"i2",concepto:"Señal",iso:iso(-60),monto:500,grupo:"plano"},
+    {id:"e",inmId:"i2",concepto:"Financiamiento",iso:mes+"-02",monto:279882.14,grupo:"caixa",banco:true},
+    {id:"f",inmId:"i2",concepto:"Bom Pagador",iso:mes+"-03",monto:43413.08,grupo:"plano",condonable:true},
+    {id:"g",inmId:"i2",concepto:"Ya pagada",iso:mes+"-04",monto:100,grupo:"caixa",pagado:true},
+    {id:"h",inmId:"i2",concepto:"Prestación 2",iso:sig,monto:2176.46,grupo:"caixa",debito:true}
+  ];
+  const M=F._inmMes(S.inmuebles[0]);
+  ok(M.esEste && M.mes===mes, "es el mes de hoy");
+  ok(M.filas.map(function(c){return c.id;}).sort().join()==="a,b,c,d", "lo vencido y lo de este mes; sin banco, condonable, pagado ni el mes siguiente",
+     M.filas.map(function(c){return c.id;}).join());
+  ok(Math.abs(M.total-(2176.47+915.26+4198.23+500))<0.005, "el total es la suma de las filas", M.total);
+  ok(M.cuentas.length===1 && M.cuentas[0].cuenta.id==="cx" && Math.abs(M.cuentas[0].sale-7289.96)<0.005 && M.cuentas[0].tiene===2500 &&
+     Math.abs(M.cuentas[0].falta-4789.96)<0.005, "por cuenta: CAIXA tiene 2.500, salen 7.289,96, faltan 4.789,96", JSON.stringify(M.cuentas[0].falta));
+  ok(Math.abs(M.sinCuenta-500)<0.005, "la señal (Plano sin cuenta) va aparte: no se sabe si alcanza");
+  ok(Math.abs(M.sinCuenta+M.cuentas[0].sale-M.total)<0.005, "lo de cada cuenta + lo sin cuenta = el total de arriba");
+  ["a","b","c","d"].forEach(function(k){ S.inmCuotas.find(function(c){return c.id===k;}).pagado=true; });
+  const M2=F._inmMes(S.inmuebles[0]);
+  ok(!M2.esEste && M2.mes===sig.slice(0,7) && M2.filas.length===1 && M2.filas[0].id==="h",
+     "con este mes al día, enseña el siguiente que tenga pagos");
+  S.cuentas[0].saldo=3000;
+  ok(F._inmMes(S.inmuebles[0]).cuentas[0].falta===0, "y si la cuenta tiene, no falta nada");
+  ok(/_inmMes\(inm\)/.test(sinComentarios(sacarFuncion("_inmHtmlMes"))) && /_inmHtmlMes\(inm\)/.test(sinComentarios(sacarFuncion("_inmTarjeta"))),
+     "la tarjeta dibuja 'Este mes' desde _inmMes(), sin sumar por su cuenta");
+
+  // ── Corregir el monto de la Caixa mes a mes ─────────────────────────
+  S.inmCuotas=[
+    {id:"p1",inmId:"i2",concepto:"Prestación 1 de 420",iso:"2026-12-13",monto:2176.47,grupo:"caixa",debito:true,clave:"viz:caixa-1",pagado:true},
+    {id:"p2",inmId:"i2",concepto:"Prestación 2 de 420",iso:"2027-01-13",monto:2176.47,grupo:"caixa",debito:true,clave:"viz:caixa-2"},
+    {id:"p3",inmId:"i2",concepto:"Prestación 3 de 420",iso:"2027-02-13",monto:2176.47,grupo:"caixa",debito:true,clave:"viz:caixa-3"},
+    {id:"p4",inmId:"i2",concepto:"Prestación 4 de 420",iso:"2027-03-13",monto:2176.47,grupo:"caixa",debito:true,clave:"viz:caixa-4",pagado:true},
+    {id:"f1",inmId:"i2",concepto:"Financiamiento",iso:"2027-03-13",monto:279882.14,grupo:"caixa",banco:true,clave:"viz:caixa-fin"},
+    {id:"q1",inmId:"i2",concepto:"Parcela 1",iso:"2027-04-10",monto:1142.63,grupo:"plano",clave:"viz:pro-1"}
+  ];
+  const sal=S.cuentas.map(function(c){return c.saldo;}).join();
+  global.prompt=function(){ return "2.190,10"; }; global.confirm=function(){ return false; }; global.alert=function(){};
+  F.editarMontoCuotaInm("p2");
+  const by=function(k){ return S.inmCuotas.find(function(c){return c.id===k;}); };
+  ok(by("p2").monto===2190.1 && by("p2").aMano && by("p3").monto===2176.47, "solo esta: 2.190,10 y marcada a mano; la siguiente igual");
+  global.confirm=function(){ return true; };
+  global.prompt=function(){ return "2200"; };
+  F.editarMontoCuotaInm("p2");
+  ok(by("p2").monto===2200 && by("p3").monto===2200 && by("p3").aMano, "esta y las siguientes de la misma serie sin pagar");
+  ok(by("p4").monto===2176.47 && by("p1").monto===2176.47, "las pagadas no se tocan");
+  ok(by("f1").monto===279882.14 && by("q1").monto===1142.63, "ni el financiamiento (caixa-fin) ni otra serie");
+  ok(S.cuentas.map(function(c){return c.saldo;}).join()===sal, "corregir el monto no mueve ninguna cuenta");
+  global.prompt=function(){ return "abc"; };
+  F.editarMontoCuotaInm("p3");
+  ok(by("p3").monto===2200, "un monto que no se entiende no cambia nada");
+  global.prompt=function(){ return "1"; };
+  F.editarMontoCuotaInm("p1");
+  ok(by("p1").monto===2176.47, "una cuota pagada no se corrige aquí");
+  delete global.prompt; delete global.confirm; global.alert=_alertAntes;
+  const ed = sinComentarios(sacarFuncion("editarMontoCuotaInm"));
+  ok(!/ajusteCuentaEgreso|descontarFIFOEgreso|S\.egresos/.test(ed), "y no crea egreso ni toca lotes");
+  ok(/editarMontoCuotaInm\(/.test(sinComentarios(sacarFuncion("_inmHtmlMes"))), "el ✏️ está en 'Este mes', al lado del monto");
+  S.inmuebles=[]; S.inmCuotas=[]; S.cuentas=_cuentasAntes;
 }
 
 // ══════════════════════════════════════════════════════════════════════
