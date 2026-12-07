@@ -16175,5 +16175,79 @@ console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro prést
   ok(/cierreGuardadoDeMes\(mk\)/.test(ed) && ed.indexOf("cierreGuardadoDeMes(mk)")<ed.indexOf("_destinosAbonoSobrante"), "un mes cerrado sigue sin tocarse");
 }
 
+// ── ARREGLO 277 · la caixinha de la ganancia ───────────────────────────────
+// Se ejecutan las funciones reales con un S, un calcMesCompleto y una tasa
+// de mentira: lo que se prueba es la cuenta, no el dibujado.
+{
+  console.log("\n— ARREGLO 277 · caixinha de la ganancia —");
+  const src=["_cuentaCaixinha","_usdtTraspasoCaixa","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n");
+  const ctx={S:null, cm:null, rate:5};
+  const api=new Function("ctx",
+    "var S; var calcMesCompleto=function(){return ctx.cm;};"+
+    "var getRateToUsdt=function(m){return m==='BRL'?ctx.rate:null;};"+
+    "var getMesKeyActual=function(){return '2026-12';};"+
+    "var _mesKeyISO=function(d){return String(d||'').slice(0,7);};"+
+    src+"; return {set:function(s){S=s;}, mes:_caixinhaDelMes, orig:_ctasOrigenCaixinha, cx:_cuentaCaixinha};")(ctx);
+  const cx={id:"cx",nombre:"CAIXINHA NUBANK CNPJ",moneda:"BRL",saldo:0,activa:true,esCaixinha:true,esReserva:true};
+  const S={cuentas:[cx,
+    {id:"pb",nombre:"PAGBANK EMPRESA",moneda:"BRL",saldo:900,activa:true},
+    {id:"nu",nombre:"NUBANK CNPJ",moneda:"BRL",saldo:300,activa:true},
+    {id:"pe",nombre:"MI NUBANK",moneda:"BRL",saldo:999,activa:true,esPersonal:true}],traspasos:[]};
+  api.set(S);
+  const ap=(id,brl,usdt,fecha)=>S.traspasos.push({id:id,fecha:fecha||"2026-12-06",origen:"nu",destino:"cx",moneda:"BRL",monto:brl,monedaDestino:"BRL",montoDestino:brl,usdtCaixa:usdt});
+  // lunes +100 → aparta 100
+  ctx.cm={utilidadEmpresa:100,egEmpPend:0,sueldo:0};
+  let d=api.mes();
+  ok(d.falta===100 && d.apartado===0, "lunes: gana 100, toca apartar 100", d);
+  ap(1,500,100);
+  // martes −40 → el mes va en 60: no aparta y no pide sacar
+  ctx.cm={utilidadEmpresa:60,egEmpPend:0,sueldo:0};
+  d=api.mes();
+  ok(d.falta===-40, "martes −40: no toca apartar (apartaste 40 de más)", d);
+  // miércoles +60 → acumulado 120, ya hay 100: aparta 20
+  ctx.cm={utilidadEmpresa:120,egEmpPend:0,sueldo:0};
+  d=api.mes();
+  ok(d.falta===20, "miércoles +60: acumulado 120, aparta 20 (no 60)", d);
+  ap(2,100,20);
+  ok(api.mes().falta===0, "y la caixinha queda con lo que ganó el mes: 120");
+  // pendientes y sueldo se restan
+  ctx.cm={utilidadEmpresa:200,egEmpPend:30,sueldo:60};
+  d=api.mes();
+  ok(d.gan===110 && d.falta===-10, "se restan los gastos pendientes y el sueldo: 200 − 30 − 60 = 110", d);
+  // un mes en pérdida: el sueldo negativo no suma
+  ctx.cm={utilidadEmpresa:-50,egEmpPend:0,sueldo:-15};
+  d=api.mes();
+  ok(d.gan===-50 && d.sueldo===0, "mes en pérdida: el sueldo negativo no se resta (no sumaría)", d);
+  // lo apartado no cambia con la tasa de hoy
+  ctx.rate=6; ctx.cm={utilidadEmpresa:120,egEmpPend:0,sueldo:0};
+  ok(api.mes().apartado===120, "lo apartado guarda su USDT del momento: la tasa de hoy no lo mueve");
+  // sacar de la caixinha resta
+  S.traspasos.push({id:3,fecha:"2026-12-07",origen:"cx",destino:"pb",moneda:"BRL",monto:60,monedaDestino:"BRL",montoDestino:60,usdtCaixa:10});
+  ok(api.mes().apartado===110, "sacar de la caixinha descuenta lo apartado");
+  // otros meses no cuentan
+  ap(4,500,100,"2026-11-20");
+  ok(api.mes().apartado===110, "cada mes empieza de cero: lo de noviembre no cuenta en diciembre");
+  // sin usdtCaixa se valora a la tasa de hoy
+  S.traspasos.push({id:5,fecha:"2026-12-08",origen:"pb",destino:"cx",moneda:"BRL",monto:60,monedaDestino:"BRL",montoDestino:60});
+  ok(api.mes().apartado===120, "un traspaso sin usdtCaixa se valora a la tasa de hoy (60 / 6 = 10)");
+  // origen: misma moneda, empresa, primero el del mismo banco
+  const o=api.orig(cx).map(c=>c.id);
+  ok(o[0]==="nu" && o.indexOf("pe")===-1 && o.indexOf("cx")===-1, "sale primero de NUBANK CNPJ, nunca de una 💜 ni de la caixinha", o);
+  // sin caixinha no hay nada apartado
+  cx.esCaixinha=false;
+  ok(api.cx()===null && api.mes().apartado===0, "sin caixinha marcada no hay nada apartado");
+  cx.esCaixinha=true;
+  // estructura
+  const st=sinComentarios(sacarFuncion("saveTraspaso"));
+  ok(/_tr\.usdtCaixa=/.test(st) && st.indexOf("usdtCaixa")<st.indexOf("S.traspasos.push(_tr)"), "saveTraspaso guarda el USDT del momento ANTES de guardar el traspaso");
+  const ir=sinComentarios(sacarFuncion("irAApartarGanancia"));
+  ok(/S\.nTraspaso=/.test(ir) && !/saldo\s*[-+]?=|creditCuentaRep|ajusteCuentaEgreso|S\.traspasos\.push/.test(ir), "Apartar NO mueve dinero: deja el traspaso escrito");
+  ok(/_caixinhaDelMes\(\)/.test(ir) && /_caixinhaDelMes\(\)/.test(sinComentarios(sacarFuncion("_htmlCaixinha"))), "la tarjeta y el botón leen la MISMA cuenta");
+  ok(/calcMesCompleto\(mk\)/.test(sinComentarios(sacarFuncion("_caixinhaDelMes"))), "la utilidad sale de calcMesCompleto, la del Cierre");
+  const tg=sinComentarios(sacarFuncion("toggleCuentaCaixinha"));
+  ok(/if\(c\._reservaPorCaixinha\)\{ c\.esReserva=false/.test(tg), "quitar la marca solo quita la reserva que puso la caixinha");
+  ok(/esReserva:true, esCaixinha:true/.test(sinComentarios(sacarFuncion("crearCaixinha"))), "la caixinha nace como reserva: cuenta en el capital, no se ofrece para operar");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
