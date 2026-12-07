@@ -91,6 +91,8 @@ const NECESARIAS = ["_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFue
                     "_inmGrupo", "_inmGrupoDe", "_inmTitulo", "_vizCuotasNuevas", "_esInmViz", "_vizPlan", "_vizPendiente",
                     // ARREGLO 276
                     "_inmCtaDe", "_inmMes", "_ctaCaixaInm", "editarMontoCuotaInm", "_leerNumero", "_comaCab",
+                    // ARREGLO 278
+                    "delCuotaInm", "devolverQuitadasViz",
                     "_motivoPub",
                     "_apuntarAvisoParaPush", "_htmlAvisosTelefono", "_pushSoportado",
                     "_cgPublicar", "_pieFlyer", "_refrescarTasasTodo",
@@ -11371,6 +11373,55 @@ console.log("\nARREGLO 276 · el calendario como los portales, de qué cuenta sa
   ok(!/ajusteCuentaEgreso|descontarFIFOEgreso|S\.egresos/.test(ed), "y no crea egreso ni toca lotes");
   ok(/editarMontoCuotaInm\(/.test(sinComentarios(sacarFuncion("_inmHtmlMes"))), "el ✏️ está en 'Este mes', al lado del monto");
   S.inmuebles=[]; S.inmCuotas=[]; S.cuentas=_cuentasAntes;
+}
+
+// ARREGLO 278: una cuota del contrato que ella borra (la tarifa y el seguro de
+// la Caixa, que no le cobraron) no puede volver con «Poner el calendario».
+console.log("\nARREGLO 278 · una cuota del contrato borrada se queda quitada");
+{
+  const _alertAntes=global.alert;
+  const T = F._vizCuotasNuevas();
+  S.inmuebles=[{id:"i1",nombre:"Apto 1818 · VIZ",vendedor:"Plano & Plano",moneda:"BRL",precio:350246.28,tipo:"personal",cuentaId:""}];
+  S.inmCuotas=T.map(function(t,i){ return {id:"c"+i,inmId:"i1",concepto:t.concepto,iso:t.iso,monto:t.monto,grupo:t.grupo,
+    clave:"viz:"+t.clave,debito:!!t.debito,banco:!!t.banco,condonable:!!t.condonable,pagado:!!t.alFirmar}; });
+  const inm=S.inmuebles[0];
+  const q = function(k){ return S.inmCuotas.find(function(c){return c.clave==="viz:"+k;}); };
+  const n0=S.inmCuotas.length;
+  ok(!F._vizPendiente(F._vizPlan(inm)), "con el contrato entero no hay nada pendiente");
+  global.alert=function(){}; global.confirm=function(){ return false; };
+  F.delCuotaInm(q("tarifa").id);
+  ok(S.inmCuotas.length===n0 && !inm.vizQuitadas, "cancelar no borra ni apunta nada");
+  global.confirm=function(){ return true; };
+  F.delCuotaInm(q("tarifa").id); F.delCuotaInm(q("seguro0").id);
+  ok(S.inmCuotas.length===n0-2 && !q("tarifa") && !q("seguro0"), "se borran la tarifa y el seguro");
+  ok(JSON.stringify(inm.vizQuitadas)==='["tarifa","seguro0"]', "quedan apuntadas como quitadas, dentro del inmueble", JSON.stringify(inm.vizQuitadas));
+  ok(!F._vizPendiente(F._vizPlan(inm)), "y el calendario no las da por faltantes: el botón no vuelve a salir");
+  // Una cuota que se pierde por otra cosa (no borrada por ella) sí se ofrece.
+  const otra=q("caixa-5"); S.inmCuotas=S.inmCuotas.filter(function(c){return c!==otra;});
+  const P=F._vizPlan(inm);
+  ok(P.nuevas.length===1 && P.nuevas[0].clave==="caixa-5", "lo que falta sin haberlo quitado ella se sigue ofreciendo");
+  S.inmCuotas.push(otra);
+  // Una cuota suya, metida a mano (sin clave), no apunta nada.
+  S.inmCuotas.push({id:"m1",inmId:"i1",concepto:"Pintura",iso:"2027-02-01",monto:300,grupo:"otras"});
+  F.delCuotaInm("m1");
+  ok(inm.vizQuitadas.length===2, "borrar una cuota metida a mano no apunta nada");
+  // Borrar dos veces la misma clave (de dos aparatos) no la repite.
+  S.inmCuotas.push({id:"t2",inmId:"i1",concepto:"Tarifa de evaluación",iso:"2026-11-03",monto:4198.23,grupo:"caixa",clave:"viz:tarifa"});
+  F.delCuotaInm("t2");
+  ok(inm.vizQuitadas.filter(function(k){return k==="tarifa";}).length===1, "la misma clave no se apunta dos veces");
+  // La vuelta atrás.
+  F.devolverQuitadasViz("i1");
+  ok(inm.vizQuitadas.length===0, "devolverlas vacía la lista");
+  const P2=F._vizPlan(inm);
+  ok(F._vizPendiente(P2) && P2.nuevas.map(function(t){return t.clave;}).sort().join()==="seguro0,tarifa",
+     "y entonces el calendario las vuelve a ofrecer");
+  const del=sinComentarios(sacarFuncion("delCuotaInm"));
+  ok(/_marcarBorradoMerge\("inmCuotas"/.test(del), "borrar sigue dejando la marca de borrado");
+  ok(!/ajusteCuentaEgreso|creditCuentaRep|descontarFIFOEgreso/.test(del+sinComentarios(sacarFuncion("devolverQuitadasViz"))),
+     "quitar o devolver no mueve ninguna cuenta ni ningún lote");
+  ok(/devolverQuitadasViz\(/.test(sinComentarios(sacarFuncion("_inmTarjeta"))), "la tarjeta dice lo quitado y ofrece devolverlo");
+  delete global.confirm; global.alert=_alertAntes;
+  S.inmuebles=[]; S.inmCuotas=[];
 }
 
 // ══════════════════════════════════════════════════════════════════════

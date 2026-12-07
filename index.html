@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261206_v360";
+var APP_VERSION = "20261207_v361";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -14217,9 +14217,32 @@ function editCuotaInm(id){
 function delCuotaInm(id){
   var c=(S.inmCuotas||[]).find(function(x){return x.id===id;}); if(!c) return;
   if(c.pagado){alert("Esta cuota ya está pagada. Deshaz el pago antes de borrarla.");return;}
-  if(!confirm("¿Borrar la cuota \""+c.concepto+"\"?")) return;
+  // ARREGLO 278: una cuota del CONTRATO borrada se recuerda como quitada.
+  // Antes _vizPlan la daba por "faltante": volvía a salir el botón de poner el
+  // calendario y al pulsarlo la metía otra vez. Pasó el 07/12 con la tarifa de
+  // evaluación y el seguro de la Caixa, que no le cobraron. Se guarda la clave
+  // DENTRO del inmueble (inm.vizQuitadas): viaja con él y no hay clave nueva
+  // que sincronizar.
+  var kViz=(c.clave && /^viz:/.test(c.clave)) ? c.clave.slice(4) : null;
+  var inmB=kViz ? _inmDe(c.inmId) : null;
+  if(!confirm("¿Borrar la cuota \""+c.concepto+"\"?"+
+     (inmB?"\n\nEs una cuota del contrato: queda apuntada como quitada y «Poner el calendario» no la vuelve a meter.":""))) return;
+  if(inmB){
+    inmB.vizQuitadas=(inmB.vizQuitadas||[]).filter(function(k){return k!==kViz;});
+    inmB.vizQuitadas.push(kViz);
+  }
   _marcarBorradoMerge("inmCuotas",id);
   S.inmCuotas=(S.inmCuotas||[]).filter(function(x){return x.id!==id;});
+  saveData(); R();
+}
+// ARREGLO 278: la vuelta atrás. Sin ella, borrar por error una cuota del
+// contrato no tendría arreglo: el calendario ya no la ofrecería nunca.
+function devolverQuitadasViz(inmId){
+  var inm=_inmDe(inmId); if(!inm || !(inm.vizQuitadas||[]).length) return;
+  var plant={}; _vizCuotasNuevas().forEach(function(t){ plant[t.clave]=t; });
+  var nom=inm.vizQuitadas.map(function(k){ return "· "+((plant[k]||{}).concepto||k); }).join("\n");
+  if(!confirm("Quitaste del contrato:\n"+nom+"\n\n¿Dejar que «Poner el calendario» las vuelva a meter?")) return;
+  inm.vizQuitadas=[];
   saveData(); R();
 }
 
@@ -15860,6 +15883,12 @@ function _inmTarjeta(inm){
   if(_vizPendiente(plan))
     h+="<button onclick='actualizarContratoViz(\""+_jsAttr(inm.id)+"\")' class='btn-main btn-blue' style='width:100%;margin-top:12px;font-size:13px;padding:11px'>"+
        "📄 Poner el calendario como dicen Plano y la Caixa</button>";
+  // ARREGLO 278: lo quitado se dice y se puede devolver.
+  if((inm.vizQuitadas||[]).length)
+    h+="<div style='font-size:10.5px;color:var(--tx4);line-height:1.5;margin-top:6px'>Quitaste "+inm.vizQuitadas.length+
+       " cuota"+(inm.vizQuitadas.length>1?"s":"")+" del contrato. "+
+       "<button onclick='devolverQuitadasViz(\""+_jsAttr(inm.id)+"\")' style='background:none;border:none;padding:0;"+
+       "color:var(--tx3);text-decoration:underline;font-size:10.5px;cursor:pointer;font-family:inherit'>devolverlas</button></div>";
 
   // El dinero del banco NO suma a lo que ella debe, y por eso va aparte y
   // dicho: meterlo dentro diría que tiene que pagar 280.197 que no pasan por
@@ -16427,7 +16456,9 @@ function _vizPlan(inm){
     ajustar.push({c:c, cambios:cambios, t:t});
     tiene[k]=true;
   });
-  var nuevas=_vizCuotasNuevas().filter(function(t){ return !tiene[t.clave]; });
+  // ARREGLO 278: lo que ella quitó a propósito no es "lo que falta".
+  var quitadas={}; (inm.vizQuitadas||[]).forEach(function(k){ quitadas[k]=true; });
+  var nuevas=_vizCuotasNuevas().filter(function(t){ return !tiene[t.clave] && !quitadas[t.clave]; });
   return {quitar:quitar, ajustar:ajustar, nuevas:nuevas, avisos:avisos};
 }
 
