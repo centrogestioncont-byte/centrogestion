@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261205_v359";
+var APP_VERSION = "20261206_v360";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -6579,6 +6579,217 @@ function irAApartarSueldo(cuentaOrigenId){
     setTimeout(function(){ alert("En "+origen.nombre+" solo hay $"+f2(monto)+", así que se aparta eso. Te quedarían $"+f2(Math.round((s.falta-monto)*100)/100)+" por apartar."); },120);
 }
 
+// ══════════════════════════════════════════════════════════════════════
+// ARREGLO 277 · LA CAIXINHA DE LA GANANCIA
+// ══════════════════════════════════════════════════════════════════════
+// Sus palabras del 06/12: "quiero apartar la verdadera ganancia día a día,
+// luego de gastos y pagos pendientes; si un día quedamos en − no se aparta
+// nada; si hoy me quedo de utilidad 100 reales esos 100 se apartan". La
+// caixinha es de Nubank CNPJ y en la app es una cuenta en reales marcada
+// 📦 (esCaixinha), que además va como reserva: el dinero sigue siendo de la
+// empresa —cuenta en el capital— pero no se ofrece para operar.
+//
+// Tres decisiones suyas, y las tres cambian el número:
+//
+//  1. ACUMULADO DEL MES, no día por día suelto. Con días sueltos un lunes de
+//     +100, un martes de −40 y un miércoles de +60 dejan 160 en la caixinha
+//     cuando el mes ganó 120. Acumulado, el miércoles primero tapa el hueco y
+//     se apartan 20: lo que hay en la caixinha es lo que ganó el mes.
+//  2. Lo que se aparta es la utilidad del mes MENOS los gastos PENDIENTES y
+//     MENOS su sueldo (el %, que ya se aparta a MI SUELDO). Sin restar el
+//     sueldo, ese dinero se apartaría dos veces.
+//  3. Un mes en negativo no aparta nada, y si ya se apartó de más NO pide
+//     sacar nada de la caixinha: dice que no aparte hasta recuperarlo.
+//
+// La utilidad sale de calcMesCompleto(), la misma del Cierre y del Balance:
+// calculada aparte, un día la caixinha diría una ganancia y el Cierre otra.
+// Los intereses de préstamos NO entran, igual que en la Utilidad: van aparte.
+//
+// Apartar es un TRASPASO de los de siempre (empresa → caixinha): no cambia el
+// capital ni la conciliación. Lo que ya se apartó sale de esos traspasos, y
+// cada uno guarda en `usdtCaixa` cuánto valía al hacerlo, para que lo apartado
+// no cambie solo cuando se mueve la tasa del real. Sin lista nueva que
+// sincronizar: la marca vive en la cuenta y el valor en el traspaso.
+function _cuentaCaixinha(){
+  return (S.cuentas||[]).find(function(c){ return c && c.esCaixinha && c.activa!==false; })||null;
+}
+// Cuánto movió en USDT un traspaso sobre la caixinha: positivo si entró,
+// negativo si salió, 0 si no la toca. Los traspasos sin `usdtCaixa` (hechos
+// antes de marcar la cuenta) se valoran a la tasa de hoy.
+function _usdtTraspasoCaixa(t, cx){
+  if(!t||!cx) return 0;
+  var entra=String(t.destino)===String(cx.id), sale=String(t.origen)===String(cx.id);
+  if(entra===sale) return 0;
+  var u=parseFloat(t.usdtCaixa);
+  if(!(u>=0)){
+    var m  = entra ? (parseFloat(t.montoDestino)||parseFloat(t.monto)||0) : (parseFloat(t.monto)||0);
+    var mon= entra ? (t.monedaDestino||t.moneda) : t.moneda;
+    var r  = mon==="USDT" ? 1 : getRateToUsdt(mon);
+    u = r>0 ? m/r : 0;
+  }
+  return entra ? u : -u;
+}
+// La cuenta de UN sitio: la leen la tarjeta del Resumen y el botón Apartar.
+// Calculada aparte en el botón, un redondeo distinto apartaría un número que
+// no es el que ella está leyendo (el 34,27 contra el 34,28).
+function _caixinhaDelMes(mk){
+  var rd=function(n){ return Math.round((isNaN(n)?0:+n)*100)/100; };
+  mk = mk || getMesKeyActual();
+  var cm = calcMesCompleto(mk)||{};
+  var util   = rd(parseFloat(cm.utilidadEmpresa)||0);
+  var pend   = rd(parseFloat(cm.egEmpPend)||0);
+  // Un mes en pérdida da un sueldo negativo; restarlo SUMARÍA. No hay sueldo.
+  var sueldo = rd(Math.max(0, parseFloat(cm.sueldo)||0));
+  var gan    = rd(util - pend - sueldo);
+  var cx = _cuentaCaixinha();
+  var apartado=0;
+  if(cx) (S.traspasos||[]).forEach(function(t){
+    if(_mesKeyISO(t.fecha)===mk) apartado+=_usdtTraspasoCaixa(t,cx);
+  });
+  apartado=rd(apartado);
+  var falta=rd(Math.max(0,gan)-apartado);
+  var rate = cx && cx.moneda==="USDT" ? 1 : getRateToUsdt(cx ? cx.moneda : "BRL");
+  return {mes:mk, cx:cx, util:util, pend:pend, sueldo:sueldo, gan:gan,
+          apartado:apartado, falta:falta, rate:(rate>0?rate:null),
+          mon:(cx?cx.moneda:"BRL")};
+}
+// De qué cuenta sale: de la empresa, en la moneda de la caixinha y con saldo.
+// Primero la del mismo banco (su caixinha es de NUBANK CNPJ: el origen
+// natural es esa cuenta), después la que más tenga.
+function _ctasOrigenCaixinha(cx){
+  if(!cx) return [];
+  var pal=String(cx.nombre||"").toUpperCase().split(/[^A-Z0-9ÁÉÍÓÚÑ]+/).filter(function(w){
+    return w.length>=4 && ["CAIXINHA","CAJITA","GANANCIA","GANANCIAS","RESERVA"].indexOf(w)===-1; });
+  var parecido=function(c){ var n=String(c.nombre||"").toUpperCase(); return pal.filter(function(w){return n.indexOf(w)!==-1;}).length; };
+  return (S.cuentas||[]).filter(function(c){
+    return c.activa!==false && String(c.id)!==String(cx.id) && !c.esPersonal && !c.esReserva &&
+           !c.esTarjeta && c.moneda===cx.moneda && (parseFloat(c.saldo)||0)>0.005;
+  }).sort(function(a,b){
+    return (parecido(b)-parecido(a)) || ((parseFloat(b.saldo)||0)-(parseFloat(a.saldo)||0));
+  });
+}
+function _monCaixa(usdt, d){
+  if(d.mon==="USDT" || !d.rate) return "$"+f2(usdt);
+  var s=d.mon==="BRL"?"R$ ":d.mon+" ";
+  return s+f2(Math.round(usdt*d.rate*100)/100);
+}
+function _htmlCaixinha(){
+  var d;
+  try{ d=_caixinhaDelMes(); }catch(e){ return ""; }
+  var caja=function(borde, cuerpo){
+    return "<div style='background:var(--sup);border:1.5px solid "+borde+";border-left:5px solid "+borde+";border-radius:11px;padding:10px 12px;margin-bottom:12px'>"+cuerpo+"</div>"; };
+  if(!d.cx){
+    return caja("var(--ln)",
+      "<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'>"+
+        "<div style='flex:1;min-width:160px;font-size:12px;color:var(--tx2);line-height:1.5'><b>📦 Caixinha de la ganancia</b>"+
+        "<div style='font-size:11px;color:var(--tx4)'>Te digo cada día cuánto de lo que ganó el mes apartar.</div></div>"+
+        "<button type='button' onclick='crearCaixinha()' style='background:var(--rol-ee);color:var(--sobre-color);border:none;padding:9px 13px;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit'>📦 Crear la caixinha</button>"+
+      "</div>");
+  }
+  // La resta que da el número, escrita entera: se tiene que poder sumar a mano.
+  var cuenta="<div style='font-size:11px;color:var(--tx4);line-height:1.6;margin-top:3px'>"+
+    // El signo va delante del símbolo (usd(), ARREGLO 90): "$-150" se lee raro.
+    "Utilidad del mes "+(d.util<0?"−$"+f2(-d.util):"$"+f2(d.util))+
+    (d.pend>0.005?" − pendientes $"+f2(d.pend):"")+
+    (d.sueldo>0.005?" − tu sueldo $"+f2(d.sueldo):"")+
+    " = <b>"+(d.gan<0?"−$"+f2(-d.gan):"$"+f2(d.gan))+"</b>"+
+    " · ya en la caixinha "+_monCaixa(d.apartado,d)+"</div>";
+  if(d.falta>0.005){
+    var ctas=_ctasOrigenCaixinha(d.cx);
+    var ruta=ctas.length
+      ? _escAud(ctas[0].nombre)+" → "+_escAud(d.cx.nombre)
+      : "Ninguna cuenta de la empresa en "+_escAud(d.mon)+" tiene saldo para apartarlo.";
+    return caja("var(--ok)",
+      "<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'>"+
+        "<div style='flex:1;min-width:160px;font-size:12px;line-height:1.5'>"+
+          "<b style='color:var(--tx2)'>📦 Hoy te toca apartar</b> "+
+          "<b id='caixa-falta' style='font-size:17px;color:var(--ok)'>"+_monCaixa(d.falta,d)+"</b>"+
+          (d.mon!=="USDT"&&d.rate?" <span style='font-size:11px;color:var(--tx4)'>($"+f2(d.falta)+")</span>":"")+
+          "<div style='font-size:11px;color:var(--tx3)'>"+ruta+"</div>"+cuenta+
+        "</div>"+
+        (ctas.length&&(d.rate||d.mon==="USDT")?"<button type='button' onclick='irAApartarGanancia()' style='background:var(--ok);color:var(--sobre-color);border:none;padding:9px 13px;border-radius:8px;font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;white-space:nowrap'>📦 Apartar</button>":"")+
+      "</div>");
+  }
+  if(d.falta<-0.005){
+    return caja("var(--am4)",
+      "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>📦 Hoy no apartes nada.</b> "+
+      "<span style='color:var(--tx3)'>"+(d.gan<0
+        ? "El mes va en pérdida y ya apartaste "+_monCaixa(d.apartado,d)+"."
+        : "Ya apartaste "+_monCaixa(-d.falta,d)+" más de lo que lleva ganado el mes.")+
+      " No hace falta sacarlo: los próximos días lo recuperan.</span>"+cuenta+"</div>");
+  }
+  if(d.gan<=0.005){
+    return caja("var(--ln)",
+      "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>📦 Hoy no se aparta nada:</b> "+
+      "<span style='color:var(--tx3)'>"+(d.gan<0?"el mes va en −$"+f2(-d.gan)+" después de gastos, pendientes y tu sueldo.":"el mes todavía no deja ganancia.")+"</span>"+cuenta+"</div>");
+  }
+  return caja("var(--ok)",
+    "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>📦 Caixinha al día:</b> "+
+    "<span style='color:var(--tx3)'>tiene la ganancia del mes, "+_monCaixa(d.apartado,d)+".</span>"+cuenta+"</div>");
+}
+// Igual que el sueldo: NO hace el traspaso, lo deja ESCRITO en el formulario
+// de siempre y lleva ahí. Un segundo camino para mover dinero sería un
+// segundo sitio donde cuadrar las cuentas (ARREGLO 98).
+function irAApartarGanancia(){
+  var d=_caixinhaDelMes();
+  if(!d.cx){ crearCaixinha(); return; }
+  if(d.falta<=0.005){ alert("Hoy no te toca apartar nada."); return; }
+  if(d.mon!=="USDT" && !d.rate){ alert("No tengo la tasa de "+d.mon+" para pasar la ganancia a "+d.mon+". Registra una operación de USDT en "+d.mon+" y vuelve."); return; }
+  var origen=_ctasOrigenCaixinha(d.cx)[0];
+  if(!origen){ alert("Ninguna cuenta de la empresa en "+d.mon+" tiene saldo para apartarlo."); return; }
+  var quiere=Math.round(d.falta*(d.mon==="USDT"?1:d.rate)*100)/100;
+  var monto=Math.min(quiere, Math.round((parseFloat(origen.saldo)||0)*100)/100);
+  S.nTraspaso={fecha:td(), cuentaOrigen:origen.id, cuentaDestino:d.cx.id,
+               monto:String(monto), montoDestino:"", nota:"Apartar ganancia del mes", noPrestamo:false};
+  st("traspasos");
+  setTimeout(function(){
+    alert("Te dejé escrito el traspaso de "+f2(monto)+" "+d.mon+": "+origen.nombre+" → "+d.cx.nombre+".\n\n"+
+      "Revísalo, pulsa 🔄 Ejecutar traspaso, y haz lo mismo en el banco."+
+      (monto<quiere-0.005?"\n\nEn "+origen.nombre+" solo hay "+f2(monto)+", así que se aparta eso. Te faltarían "+f2(Math.round((quiere-monto)*100)/100)+".":""));
+  },120);
+}
+function crearCaixinha(){
+  if(_cuentaCaixinha()){ alert("Ya tienes la caixinha: "+_cuentaCaixinha().nombre+"."); return; }
+  var n=prompt("📦 Crear la caixinha de la ganancia, en REALES.\n\n"+
+    "Es una cuenta de la empresa que no se usa para operar: aquí apartas lo que ganó el mes.\n\nNombre:",
+    "CAIXINHA NUBANK CNPJ");
+  if(n===null) return;
+  n=String(n).trim().toUpperCase();
+  if(!n){ alert("Escribe un nombre."); return; }
+  if((S.cuentas||[]).some(function(c){return String(c.nombre||"").trim().toUpperCase()===n;})){
+    alert("Ya existe una cuenta con ese nombre. Márcala como caixinha con el botón 📦 en Configuración → Cuentas."); return; }
+  if(!S.cuentas) S.cuentas=[];
+  var nueva={id:"c"+Date.now(), nombre:n, tipo:"fiat", moneda:"BRL", institucion:n, saldo:0,
+             operador:"general", activa:true, esReserva:true, esCaixinha:true, _reservaPorCaixinha:true};
+  S.cuentas.push(nueva);
+  _asegurarFilaCapital(nueva);
+  logAudit("CAIXINHA","Creada "+n+" (BRL)");
+  saveData(); R();
+}
+function toggleCuentaCaixinha(cid){
+  var c=(S.cuentas||[]).find(function(x){return String(x.id)===String(cid);});
+  if(!c) return;
+  if(!c.esCaixinha){
+    if(c.esPersonal||c.esTarjeta||c.esMadre){
+      alert("Una cuenta personal, tarjeta o madre no puede ser la caixinha: la caixinha es de la empresa y no se usa para operar."); return; }
+    var ya=_cuentaCaixinha();
+    if(ya){ alert("Ya tienes una caixinha: \""+ya.nombre+"\". Quítale la marca primero."); return; }
+    if(!confirm("📦 Marcar \""+c.nombre+"\" como la CAIXINHA de la ganancia.\n\n"+
+      "Sigue siendo dinero de la empresa, pero deja de ofrecerse para operar, y el Resumen te dirá cada día cuánto apartar aquí.\n\n¿Confirmar?")) return;
+    c.esCaixinha=true;
+    if(!c.esReserva){ c.esReserva=true; c._reservaPorCaixinha=true; }
+  } else {
+    if(!confirm("Quitar la marca de caixinha a \""+c.nombre+"\".\n\n¿Confirmar?")) return;
+    c.esCaixinha=false;
+    // Solo se le quita la reserva si se la puso la caixinha: una reserva
+    // de antes (la de la tarjeta) es decisión suya y no se toca.
+    if(c._reservaPorCaixinha){ c.esReserva=false; delete c._reservaPorCaixinha; }
+  }
+  c._mod=Date.now();
+  logAudit("CAIXINHA",c.nombre+" → esCaixinha="+c.esCaixinha);
+  saveData(); R();
+}
+
 // ARREGLO 71 · la otra mitad. La apertura se fijo con el capital de ENTONCES,
 // que por lo de arriba llevaba dentro el interes aun no cobrado de los
 // prestamos que ya estaban vivos ese dia. Si el capital deja de contarlo y la
@@ -8918,6 +9129,15 @@ function saveTraspaso(){
   // ARREGLO 231: y si el destino es de la misma moneda, el lote viaja con él.
   // Las dos mitades viven en _moverLotesTraspaso, que también usa 💸
   // Devolverme ahora.
+  // ARREGLO 277: si toca la caixinha, se guarda cuánto valía en USDT al
+  // hacerlo. Así lo apartado no cambia solo cuando se mueve la tasa.
+  var _cx=_cuentaCaixinha();
+  if(_cx && (String(cO.id)===String(_cx.id) || String(cD.id)===String(_cx.id))){
+    var _cxEntra=String(cD.id)===String(_cx.id);
+    var _cxMon=_cxEntra?cD.moneda:cO.moneda, _cxM=_cxEntra?montoDest:monto;
+    var _cxR=_cxMon==="USDT"?1:getRateToUsdt(_cxMon);
+    if(_cxR>0) _tr.usdtCaixa=Math.round(_cxM/_cxR*10000)/10000;
+  }
   _moverLotesTraspaso(_tr, cO, cD, monto);
   S.traspasos.push(_tr);
   S.nTraspaso={fecha:f.fecha,cuentaOrigen:"",cuentaDestino:"",monto:"",montoDestino:"",nota:"",noPrestamo:false};
@@ -20369,6 +20589,8 @@ function rConfigAdmin(){
           "&#128179; TARJETA &mdash; debes <b>"+c.moneda+" "+f2(deuda)+"</b>"+
           (limTj>0?" de "+c.moneda+" "+f2(limTj)+" &middot; "+(isNeg?"<b>te pasaste por "+c.moneda+" "+f2(deuda-limTj)+"</b>":"te quedan "+c.moneda+" "+f2(limTj-deuda)):"")+
           "</div>":"")+
+        // ARREGLO 277: la caixinha se dice, como la madre.
+        (c.esCaixinha?"<div style=\'font-size:10.5px;font-weight:800;color:var(--ok);background:var(--vd6-c);border-radius:6px;padding:2px 6px;margin-bottom:4px;display:inline-block\'>📦 CAIXINHA &mdash; aqu&iacute; apartas la ganancia del mes</div>":"")+
         // FASE 2: la madre se dice, no se adivina por el nombre.
         (c.esMadre?"<div style=\'font-size:10.5px;font-weight:800;color:var(--ok);background:var(--vd6-c);border-radius:6px;padding:2px 6px;margin-bottom:4px;display:inline-block\'>🏦 CUENTA MADRE &mdash; aqu&iacute; caen los "+c.moneda+" de tus USDT</div>":"")+
         "<div style=\'display:flex;gap:5px;align-items:center;flex-wrap:wrap\'>"+
@@ -20397,6 +20619,8 @@ function rConfigAdmin(){
           })()+
           "<button onclick=\'"+(c.esTarjeta?"editarLimiteTarjeta":"toggleCuentaTarjeta")+"(\""+c.id+"\")\' title=\'"+(c.esTarjeta?"Tarjeta de credito - click para cambiar el limite":"Marcar como tarjeta de credito (su saldo es lo que debes)")+"\' "+
             "style=\'padding:6px 9px;border:1.5px solid "+(c.esTarjeta?"var(--am4)":"var(--gr6-d)")+";border-radius:8px;font-size:12px;cursor:pointer;background:"+(c.esTarjeta?"var(--am6)":"var(--gr6-c)")+"\'>&#128179;</button>"+
+          "<button onclick=\'toggleCuentaCaixinha(\""+c.id+"\")\' title=\'"+(c.esCaixinha?"Caixinha de la ganancia — click para quitar marca":"Marcar como la caixinha donde apartas la ganancia del mes")+"\' "+
+            "style=\'padding:6px 9px;border:1.5px solid "+(c.esCaixinha?"var(--vd4-j1)":"var(--gr6-d)")+";border-radius:8px;font-size:12px;cursor:pointer;background:"+(c.esCaixinha?"var(--vd6-c)":"var(--gr6-c)")+"\'>📦</button>"+
           "<button onclick=\'toggleCuentaMadre(\""+c.id+"\")\' title=\'"+(c.esMadre?"Cuenta madre — click para quitar marca":"Marcar como cuenta madre: aquí caen los "+c.moneda+" de tus compras y ventas de USDT")+"\' "+
             "style=\'padding:6px 9px;border:1.5px solid "+(c.esMadre?"var(--vd4-j1)":"var(--gr6-d)")+";border-radius:8px;font-size:12px;cursor:pointer;background:"+(c.esMadre?"var(--vd6-c)":"var(--gr6-c)")+"\'>🏦</button>"+
           "<button data-cid=\'"+c.id+"\' onclick=\'toggleCuenta(this)\' title=\'"+(inac?"Reactivar":"Pausar")+"\' "+
@@ -32072,7 +32296,9 @@ function rDash(){
     "</div>";
   })();
 
-  return headerSel + kpisHtml + alertasHtml + tasasWidget + evolucionWidget +
+  // ARREGLO 277: la caixinha solo habla del mes en curso, que es el que se
+  // aparta, y va DESPUÉS de los avisos: lo urgente va primero.
+  return headerSel + kpisHtml + alertasHtml + (esMesActual?_htmlCaixinha():"") + tasasWidget + evolucionWidget +
   "<div style='background:var(--az6-p);border:1px solid var(--az6-f);border-radius:12px;padding:11px 14px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:10px;align-items:center'>"+
     "<div style='font-size:10px;font-weight:700;color:var(--tx3);text-transform:uppercase;width:100%;margin-bottom:4px'>🔍 Desglose por fuente · "+getMesLabel(selMes.split("-")[1],selMes.split("-")[0])+"</div>"+
     "<div style='flex:1;min-width:90px;background:var(--ok-sup);border-radius:8px;padding:7px 10px'><div style='font-size:10.5px;font-weight:700;color:var(--ok)'>🇧🇷 BRL</div><div style='font-size:13px;font-weight:800;color:var(--ok-tx)'>$"+f2(ganBrl)+"</div><div style='font-size:10.5px;color:var(--tx2b)'>"+brlM.length+" ops</div></div>"+
