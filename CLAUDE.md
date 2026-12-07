@@ -4786,6 +4786,12 @@ Plano; la clave sigue siendo `itbi`.
   siguientes de la misma serie sin pagar.
 - **Las tres que no salían en el portal** (parcela del 10/01/2027, documentación
   del 10/12/2026 y del 10/01/2027) se quedan: están en la confesión firmada.
+- **Una cuota del contrato que ella BORRA se queda quitada** (ARREGLO 278).
+  La tarifa de evaluación y el seguro de la Caixa no se los cobraron; borrados a
+  secas, `_vizPlan` los daba por faltantes y «Poner el calendario» los volvía a
+  meter. `delCuotaInm` apunta la clave en `inm.vizQuitadas` (dentro del
+  inmueble: sin clave nueva que sincronizar) y `_vizPlan` no la ofrece. La
+  tarjeta lo dice y «devolverlas» lo deshace. No mueve cuentas ni lotes.
 
 
 ---
