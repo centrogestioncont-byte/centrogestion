@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261209_v364";
+var APP_VERSION = "20261209_v365";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -19021,13 +19021,23 @@ function _binImportar(){
       (repes?"\n\n⚠️ "+repes+" de ellas ya estaban registradas y las vas a duplicar.":"")+
       (cerr?"\n\n⚠️ "+cerr+" caen en un mes que ya tiene su cierre hecho. La ganancia de ese mes cambiará.":"")+
       "\n\nSaldos:\n"+txtPlan+
+      (sel.some(function(o){ return o.tipo==="venta" && mueve[o.cuentaId]; })
+        ? "\n\nSi a una cuenta de USDT no le alcanza para una venta, traspaso lo que falte desde otra cuenta de USDT de la empresa (te digo cuánto al final)." : "")+
       "\n\n¿Continuar?")) return;
 
   // En orden de fecha: el FIFO consume por antigüedad, así que meterlas
   // desordenadas haría que una remesa se comiera el lote equivocado.
   sel.sort(function(a,b){ return a.hora<b.hora?-1:a.hora>b.hora?1:0; });
-  var base=Date.now(), hechas=0;
+  var base=Date.now(), hechas=0, _traspIU=[], _avisosIU=[];
   sel.forEach(function(o,k){
+    // ARREGLO 282: la misma regla que saveIU (ARREGLO 130). Va ANTES de mover
+    // el saldo, y en orden de hora, para medir lo que de verdad había en la
+    // cuenta cuando se hizo cada venta. Solo si ese saldo se mueve: con la
+    // casilla quitada no se descuenta nada y no hay qué cubrir.
+    if(o.tipo==="venta" && mueve[o.cuentaId]){
+      var _t=_cubrirUsdtParaVenta({cuentaId:o.cuentaId}, parseFloat(o.usdt)||0, _avisosIU);
+      if(_t) _traspIU.push(_t);
+    }
     var dia=String(o.hora).slice(0,10);
     var fecha=_fechaLote(dia), fechaIso=_fechaLoteIso(dia);
     // FASE 1: aquí la hora es la buena — Binance la exporta con segundos
@@ -19070,6 +19080,8 @@ function _binImportar(){
   saveData(); R();
   alert("✅ "+hechas+" operaciones importadas."+
     (quietas.length?"\n\nNo se movió el saldo de: "+quietas.map(function(x){ return x.nombre; }).join(", ")+".":"")+
+    (_traspIU.length?"\n\n↔️ Traspasé para cubrir ventas:\n   "+_traspIU.join("\n   ")+"\nQuedan como traspasos normales en Balance de Cuentas.":"")+
+    (_avisosIU.length?"\n\n⚠️ "+_avisosIU.join("\n\n⚠️ "):"")+
     "\n\nRevisa el inventario: si alguna tasa no es la que esperabas, corrígela ahí.");
 }
 
@@ -19112,7 +19124,7 @@ var _IU_AUTO="";
 function _olvidarAutoIU(){ _IU_AUTO=""; }
 // El tipo de operación cambia cuál es el fiat, así que lo que la app hubiera
 // rellenado deja de tener sentido.
-function _tipoIU(t){ S.nIU.tipo=t; _olvidarAutoIU(); R(); }
+function _tipoIU(t){ if(S.nIU.tipo!==t) _soltarCtaIU(); S.nIU.tipo=t; _olvidarAutoIU(); R(); }
 
 // Rellena el número que falta de los tres. Se llama en cada tecla, así que
 // NO puede repintar (ARREGLO 32: R() rehace el HTML y destruye el input
@@ -19331,7 +19343,79 @@ function _otrasCtasUsdt(idExcluir){
 }
 // Devuelve el texto de lo que se traspasó, o "" si no hizo falta nada. Lo
 // escribe quien avisa, para que el aviso y el movimiento no puedan separarse.
-function _cubrirUsdtParaVenta(f, usdt){
+// ── ARREGLO 282 · una VENTA de USDT siempre sale de una cuenta ──────────
+//
+// El 130 de arriba solo corre si la venta lleva cuenta de USDT. Y no la
+// llevaba: el selector abría en "-- Sin afectar cuenta --" y saveIU dejaba
+// cuentaId:"" después de cada guardado, así que las ventas P2P de bolívares
+// del 08 y 09/12 se guardaron sin cuenta. A BINANCE JULIO no se le restó
+// nada, el traspaso automático desde BINANCE SAIPHA no saltó nunca, y hubo
+// que cuadrar los dos saldos a mano (Julio 37,49, Saipha 0).
+//
+// Tres mitades, y faltando cualquiera vuelve el fallo:
+//   1. una venta sin cuenta NO se guarda (saveIU avisa y para);
+//   2. la cuenta viene puesta: la última que usó para ese tipo y moneda, y si
+//      no hay ninguna, en una venta por bolívares la de BINANCE JULIO —
+//      buscada por NOMBRE, no por id, porque el id cambia entre bases;
+//   3. guardar ya no la borra: la siguiente operación del mismo tipo sale
+//      con la misma cuenta.
+// La compra no cambia: puede seguir guardándose "sin afectar cuenta".
+//
+// Lo recordado vive en localStorage, como el tema: es del aparato, y una
+// clave nueva que sincronizar obligaría a tocar las cuatro listas del
+// servidor (main.py), que es justo lo que ya costó dos veces.
+var _CTA_IU_LS="cg_ultCtaUsdtIU", _ctaIUMem={};
+function _claveCtaIU(f){
+  return f.tipo==="venta" ? "venta|"+(f.monedaVenta||"VES") : "compra|"+(f.moneda||"BRL");
+}
+function _ctaUsdtValidaIU(id){
+  var c=(S.cuentas||[]).find(function(x){ return x.id===id; });
+  return (c && c.moneda==="USDT" && c.activa!==false) ? c : null;
+}
+function _ultCtaIU(){
+  var m={}; try{ m=JSON.parse(localStorage.getItem(_CTA_IU_LS)||"{}")||{}; }catch(e){ m={}; }
+  Object.keys(_ctaIUMem).forEach(function(k){ if(!m[k]) m[k]=_ctaIUMem[k]; });
+  return m;
+}
+function _recordarCtaIU(f){
+  if(!f || !f.cuentaId) return;
+  var k=_claveCtaIU(f); _ctaIUMem[k]=f.cuentaId;
+  try{ var m=_ultCtaIU(); m[k]=f.cuentaId; localStorage.setItem(_CTA_IU_LS, JSON.stringify(m)); }catch(e){}
+}
+function _ctaUsdtDefectoIU(f){
+  var ult=_ultCtaIU()[_claveCtaIU(f)];
+  if(ult && _ctaUsdtValidaIU(ult)) return ult;
+  if(f.tipo==="venta" && (f.monedaVenta||"VES")==="VES"){
+    var j=(S.cuentas||[]).find(function(c){
+      return c.moneda==="USDT" && c.activa!==false && /binance\s*julio/i.test(String(c.nombre||""));
+    });
+    if(j) return j.id;
+  }
+  return "";
+}
+// Lo que el formulario ENSEÑA al abrirse tiene que estar guardado al abrirse
+// (ARREGLO 143): se pone en S antes de dibujar el selector. Si ella tocó el
+// selector, manda lo suyo y no se le vuelve a poner nada encima.
+function _ponerCtaDefectoIU(){
+  var f=S.nIU; if(!f) return;
+  if(!f.cuentaId && !f._ctaTocada) f.cuentaId=_ctaUsdtDefectoIU(f);
+}
+// Al cambiar de tipo o de moneda la cuenta que había ya no vale: se suelta y
+// el siguiente dibujado pone la de ese tipo.
+function _soltarCtaIU(){
+  if(S.nIU){ S.nIU.cuentaId=""; S.nIU._ctaTocada=false; }
+}
+// El traspaso lleva su propio id. En el Excel se registran varias ventas en
+// el mismo milisegundo y Date.now() a secas repetiría ids.
+function _idTraspasoNuevo(){
+  var id=Date.now();
+  while((S.traspasos||[]).some(function(t){ return t.id===id; })) id++;
+  return id;
+}
+// ARREGLO 282: con `avisos` (un array) no salta ningún alert cuando no hay de
+// dónde traspasar: se apunta y lo dice quien llama, una vez al final. Lo usa
+// el Excel de Binance, que registra muchas ventas de golpe.
+function _cubrirUsdtParaVenta(f, usdt, avisos){
   var id=f.cuentaId;
   if(!id || !(usdt>0)) return "";
   var hay=_saldoCtaUsdt(id);
@@ -19340,9 +19424,10 @@ function _cubrirUsdtParaVenta(f, usdt){
   var cDest=(S.cuentas||[]).find(function(x){return x.id===id;});
   var otras=_otrasCtasUsdt(id);
   if(!otras.length){
-    alert("⚠️ En \""+(cDest?cDest.nombre:"esa cuenta")+"\" hay "+f2(hay)+" USDT y vas a vender "+
+    var _msgSin="En \""+(cDest?cDest.nombre:"esa cuenta")+"\" hay "+f2(hay)+" USDT y vas a vender "+
       f2(usdt)+".\n\nNo hay ninguna otra cuenta de USDT con saldo, así que no puedo traspasar los "+
-      f2(falta)+" que faltan. La venta se registra igual y esa cuenta queda en negativo.");
+      f2(falta)+" que faltan. La venta se registra igual y esa cuenta queda en negativo.";
+    if(avisos) avisos.push(_msgSin); else alert("⚠️ "+_msgSin);
     return "";
   }
   var cOrig=otras[0];
@@ -19359,7 +19444,7 @@ function _cubrirUsdtParaVenta(f, usdt){
   // El traspaso es el de siempre: mismo formato, misma lista, nada nuevo que
   // fusionar entre aparatos.
   S.traspasos=(S.traspasos||[]).concat([{
-    id:Date.now(), fecha:td(), origen:cOrig.id, destino:cDest.id,
+    id:_idTraspasoNuevo(), fecha:td(), origen:cOrig.id, destino:cDest.id,
     moneda:"USDT", monto:falta, monedaDestino:"USDT", montoDestino:falta,
     nota:"Traspaso automático para la venta de USDT", locked:true
   }]);
@@ -19372,6 +19457,14 @@ function saveIU(){
   var f=S.nIU;
   var usdt=parseFloat(f.usdt)||0,tasa=parseFloat(f.tasa)||0,com=_comIU(f.comision);
   if(!f.fecha||!usdt||!tasa){alert("Completa: fecha, USDT y tasa.");return;}
+  // ARREGLO 282: una venta sin cuenta de USDT no se descuenta de ningún sitio
+  // y el traspaso automático del 130 no salta. No se guarda.
+  if(f.tipo==="venta" && !_ctaUsdtValidaIU(f.cuentaId)){
+    alert("⚠️ Elige la cuenta USDT (Binance) de donde salen estos "+f2(usdt)+" USDT.\n\n"+
+      "Una venta tiene que descontarse de alguna cuenta: sin ella el saldo de Binance no baja "+
+      "y no puedo traspasar lo que falte. No se guardó nada.");
+    return;
+  }
   if(!confirmarFechaFutura(f.fecha,"Esta operación")) return;
   // ARREGLO 247: por encima del 2 % no se pregunta: no se guarda.
   var _fr=_frenoIU(); if(_fr){ alert(_fr.msg); return; }
@@ -19528,7 +19621,11 @@ function saveIU(){
       if(cDest) cDest.saldo=Math.round(((parseFloat(cDest.saldo)||0)+bsFinal)*100)/100;
     }
   }
-  S.nIU={fecha:f.fecha,tipo:f.tipo,moneda:f.moneda||"BRL",monedaVenta:f.monedaVenta||"VES",montOrigen:"",usdt:"",tasa:"",plataforma:f.plataforma||"",comision:COM(),cuentaId:"",bsRecibidos:"",cuentaOrigenId:"",cuentaDestinoId:"",ordenId:"",origenBs:"empresa"};
+  // ARREGLO 282: la cuenta de USDT NO se borra. Antes salía cuentaId:"" y la
+  // siguiente venta abría en "Sin afectar cuenta": así se guardaron sin cuenta
+  // las del 08 y 09/12. Se queda la misma, y se recuerda para ese tipo.
+  _recordarCtaIU(f);
+  S.nIU={fecha:f.fecha,tipo:f.tipo,moneda:f.moneda||"BRL",monedaVenta:f.monedaVenta||"VES",montOrigen:"",usdt:"",tasa:"",plataforma:f.plataforma||"",comision:COM(),cuentaId:f.cuentaId||"",_ctaTocada:!!f._ctaTocada,bsRecibidos:"",cuentaOrigenId:"",cuentaDestinoId:"",ordenId:"",origenBs:"empresa"};
   _olvidarAutoIU();   // el formulario se vacia: lo que la app habia calculado ya no vale
   // NO llamar sincronizarSaldosUsdt() aqui: los ajustes puntuales ya son correctos
   logAudit("INVENTARIO USDT",(f.tipo==="venta"?"Venta":"Compra")+" "+f2(usdt)+" USDT a "+f2n(tasa,4)+" "+(f.moneda||""));
@@ -23314,6 +23411,7 @@ function _rellenarDesdePegado(parsed){
     R(); return false;
   }
   // Llenar S.nIU directamente — es el formulario con las cuentas
+  var _kCta0=_claveCtaIU(S.nIU);   // ARREGLO 282
   S.nIU.tipo      = parsed.tipo  ||'compra';
   S.nIU.plataforma  = 'Binance P2P';
   if(parsed.tasa)  S.nIU.tasa       = parsed.tasa;
@@ -23330,6 +23428,11 @@ function _rellenarDesdePegado(parsed){
     S.nIU.moneda = parsed.moneda||'VES';
     if(parsed.monto) S.nIU.montOrigen = parsed.monto;
   }
+  // ARREGLO 282: si lo leído es de otro tipo o moneda, la cuenta que había no
+  // vale; se suelta y el dibujado pone la de ese tipo (Julio en una venta
+  // por bolívares). saveIU no deja guardar una venta sin cuenta.
+  if(_claveCtaIU(S.nIU)!==_kCta0) _soltarCtaIU();
+  _ponerCtaDefectoIU();
   if(parsed.fecha) S.nIU.fecha = parsed.fecha;
   else if(!S.nIU.fecha){
     var h=new Date();
@@ -39671,6 +39774,7 @@ function rInventarioUsdt(){
   // Con una importacion abierta manda ella: enseñar el formulario debajo
   // invita a teclear a mano lo que se esta a punto de importar.
   if(S._impBin) return rImportarBinance();
+  _ponerCtaDefectoIU();   // ARREGLO 282: antes de dibujar el selector
   var f=S.nIU;
   var pendBanco=_htmlPendientesBanco();
   var st=getInventarioStats();
@@ -39904,8 +40008,8 @@ function rInventarioUsdt(){
       "<div class='fl'><label>Fecha</label><input type='date' value='"+(f.fecha||"")+"' onchange='S.nIU.fecha=this.value'></div>"+
       "<div class='fl'><label>Hora</label><input type='time' step='1' value='"+(f.hora||_horaAhora())+"' onchange='S.nIU.hora=this.value'></div>"+
       (f.tipo==="compra"
-        ?"<div class='fl'><label>Moneda de origen</label><select onchange='S.nIU.moneda=this.value;R()'>"+monOpts+"</select></div>"
-        :"<div class='fl'><label>Moneda que recibes</label><select onchange='S.nIU.monedaVenta=this.value;R()'>"+mVentaOpts+"</select></div>")+
+        ?"<div class='fl'><label>Moneda de origen</label><select onchange='S.nIU.moneda=this.value;_soltarCtaIU();R()'>"+monOpts+"</select></div>"
+        :"<div class='fl'><label>Moneda que recibes</label><select onchange='S.nIU.monedaVenta=this.value;_soltarCtaIU();R()'>"+mVentaOpts+"</select></div>")+
       // ARREGLO 162: comprando con BOLÍVARES hay que decir de quién son. Sólo
       // sale en ese caso: con reales no hay lote de Bs que gastar y una
       // pregunta que siempre está deja de leerse (ARREGLO 99).
@@ -39951,7 +40055,8 @@ function rInventarioUsdt(){
 
     // Selector cuenta USDT (Binance donde entra o sale el USDT)
     var cuentasUsdt=(S.cuentas||[]).filter(function(c){return c.activa!==false&&c.moneda==="USDT";});
-    var cOpts="<option value=''>-- Sin afectar cuenta --</option>"+cuentasUsdt.map(function(c){
+    // ARREGLO 282: en una venta no existe "sin afectar cuenta": no se guarda.
+    var cOpts="<option value=''>"+(f.tipo==="venta"?"-- Elige de qué cuenta sale --":"-- Sin afectar cuenta --")+"</option>"+cuentasUsdt.map(function(c){
       return "<option value='"+c.id+"'"+(S.nIU.cuentaId===c.id?" selected":"")+">"+_escAud(c.nombre)+" ($"+f2(parseFloat(c.saldo)||0)+" USDT)</option>";
     }).join("");
 
@@ -39985,7 +40090,7 @@ function rInventarioUsdt(){
 
     // Cuenta USDT (siempre)
     html+="<div class='fl'><label>💰 Cuenta USDT (Binance)</label>"+
-      "<select onchange='S.nIU.cuentaId=this.value'>"+cOpts+"</select></div>";
+      "<select onchange='S.nIU.cuentaId=this.value;S.nIU._ctaTocada=true'>"+cOpts+"</select></div>";
 
     html+="</div>";
     html+="<div style='font-size:11.5px;color:var(--tx3);margin-bottom:10px'>Al guardar, los saldos de las cuentas seleccionadas se actualizarán automáticamente.</div>";
