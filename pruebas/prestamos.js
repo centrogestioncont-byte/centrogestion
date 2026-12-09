@@ -14890,7 +14890,7 @@ console.log("\nARREGLO 240 · Contabilidad: cómo cerró el día, resultados, ba
 // ARREGLO 243 · Mercancía: una tarjeta por cosa, con su estado arriba
 {
   const sinC = t => t.replace(/\/\/[^\n]*/g, "");
-  const _src = ["_cuotasArt","_faltaParcelaArt","_usdtMerc","_estadoArt","_ganEsperadaArt"].map(sacarFuncion).join("\n");
+  const _src = ["_cuotasArt","_faltaParcelaArt","_usdtMerc","_parcelasDeArt","_estadoArt","_ganEsperadaArt"].map(sacarFuncion).join("\n");
   const ME = new Function("S","_artDe","_escAud","_costoArticulo","getRateToUsdt",
     _src + "; return {_estadoArt:_estadoArt, _ganEsperadaArt:_ganEsperadaArt};");
   const SA = {artCuotas:[
@@ -14923,6 +14923,42 @@ console.log("\nARREGLO 240 · Contabilidad: cómo cerró el día, resultados, ba
   ok(/if\(!abrir\) panelParcelas="";/.test(_fl), "el detalle de parcelas sólo se dibuja abierto");
   ok(/borrarArticulo\(/.test(_fl) && /deshacerVentaArt\(/.test(_fl) && /editarVentaArt\(/.test(_fl),
      "borrar, deshacer y editar siguen alcanzándose (detrás de ⋯)");
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// ARREGLO 279 · vender no salda la factura: la vendida sigue enseñando sus parcelas
+console.log("\nARREGLO 279 · Mercancía vendida que todavía debe parcelas");
+{
+  const sinC = t => t.replace(/\/\/[^\n]*/g, "");
+  const _src = ["_cuotasArt","_faltaParcelaArt","_parcelasDeArt","_artSigueArriba","_estadoArt"].map(sacarFuncion).join("\n");
+  const SA = {artCuotas:[
+    {id:"c1", artId:1, n:1, nTotal:3, isoFecha:"2026-11-28", fecha:"28/11/26", monto:100, interes:0, mon:"BRL", pagada:true},
+    {id:"c2", artId:1, n:2, nTotal:3, isoFecha:"2026-12-28", fecha:"28/12/26", monto:100, interes:0, mon:"BRL", pagada:false},
+    {id:"c3", artId:1, n:3, nTotal:3, isoFecha:"2027-01-28", fecha:"28/01/27", monto:100, interes:0, mon:"BRL", pagada:false}]};
+  const fe = new Function("S","_escAud", _src+"; return {_estadoArt:_estadoArt, _artSigueArriba:_artSigueArriba};")(SA, x=>String(x));
+  const ven = {id:1, modoPago:"parcelas", mon:"BRL", estado:"vendido", venta:{cobro:"prestamo", cliente:"YELIMAR"}};
+  let e = fe._estadoArt(ven);
+  ok(e.k==="vendida" && e.debe===200 && e.prox && e.prox.id==="c2",
+     "vendida con parcelas pendientes dice cuánto debe de la factura y cuál es la próxima", JSON.stringify(e));
+  ok(/VENDIDA · como préstamo a YELIMAR · 📅 1 de 3 pagada/.test(e.chip),
+     "el distintivo dice las dos cosas: a quién se vendió y cuántas parcelas van pagadas", e.chip);
+  ok(fe._artSigueArriba(ven), "y se queda arriba, en la lista de trabajo, no en «ya vendidas»");
+  SA.artCuotas[1].pagada=true; SA.artCuotas[2].pagada=true;
+  e = fe._estadoArt(ven);
+  ok(!e.debe && e.chip==="✅ VENDIDA · como préstamo a YELIMAR", "pagada la factura entera, vuelve a ser una vendida normal");
+  ok(!fe._artSigueArriba(ven), "y baja a «ya vendidas»");
+  ok(fe._artSigueArriba({id:5, estado:"mano"}), "lo que está en mano sigue arriba como siempre");
+  const _rM = sinC(sacarFuncion("rMercancia"));
+  ok(/filter\(_artSigueArriba\)/.test(_rM) && /return !_artSigueArriba\(a\);/.test(_rM),
+     "la lista de arriba y la de «ya vendidas» salen de la misma regla");
+  ok(/var enMano=\(S\.articulos\|\|\[\]\)\.filter\(function\(a\)\{return a\.estado!=="vendido";\}\);/.test(_rM) && /enMano\.forEach\(function\(a\)\{\s*inv\+=_costoArticulo\(a\)/.test(_rM),
+     "«Tienes invertido» sigue contando solo lo que está en mano, no lo vendido");
+  const _fl = sinC(sacarFuncion("_filaArticulo"));
+  ok(/if\(vendido && est\.debe\)\s*principal = "<button onclick='_pagarProximaArt\(/.test(_fl),
+     "una vendida que debe tiene «Pagar parcela» como botón principal");
+  ok(/var opciones = vendido\s*\? bVerPar\+/.test(_fl) && /var bVerPar = a\.modoPago==="parcelas"/.test(_fl),
+     "«Ver parcelas» también sale en una vendida (para ver las ya pagadas)");
+  ok((_fl.match(/filasDeuda\(\)/g)||[]).length===2, "la deuda se dibuja con la misma función en la vendida y en la de en mano");
 }
 
 // ── ARREGLO 244 · el retiro de socio queda fijo, y el día no se mueve solo ──
