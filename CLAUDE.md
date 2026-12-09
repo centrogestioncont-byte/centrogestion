@@ -4792,6 +4792,14 @@ Plano; la clave sigue siendo `itbi`.
   meter. `delCuotaInm` apunta la clave en `inm.vizQuitadas` (dentro del
   inmueble: sin clave nueva que sincronizar) y `_vizPlan` no la ofrece. La
   tarjeta lo dice y «devolverlas» lo deshace. No mueve cuentas ni lotes.
+- **El financiamiento Caixa espera al 31/05/2027** (ARREGLO 280). El portal de
+  Plano lo pone ahí; nacía "pagado al firmar" (03/11). `_vizPlan` devuelve a
+  pendiente el que la app marcó sola (sin egreso, sin monto, con la fecha de la
+  firma). Pendiente sigue siendo del banco: no suma, no es "la próxima", no
+  vence ni avisa (`_inmResumen`, `bancoProx`). **Los montos del portal de Plano
+  NO son los boletos**: con «Base de datos» dada, cada fila sale descontada al
+  1 % por mes hasta esa fecha (1.142,63 ÷ 1,01 = 1.131,32). Las parcelas se
+  quedan en 1.142,63 y se corrigen al pagar.
 
 
 ---

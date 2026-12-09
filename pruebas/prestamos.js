@@ -11116,8 +11116,9 @@ console.log("\nARREGLO 134 · el apartamento y su cronograma");
   const sum = function(l){ return Math.round(l.reduce(function(a,t){return a+t.monto;},0)*100)/100; };
   ok(Math.abs(V.precio-350246.28)<1e-9, "el precio es el del contrato de la Caixa (350.246,28)");
   const fin = T.find(function(t){return t.banco;});
-  ok(fin && Math.abs(fin.monto-279882.14)<1e-9 && fin.alFirmar,
-     "el financiamiento son 279.882,14, ya pagado por el banco al firmar", fin && fin.monto);
+  // ARREGLO 280: ya no nace pagado al firmar: el portal de Plano lo pone el 31/05/2027.
+  ok(fin && Math.abs(fin.monto-279882.14)<1e-9 && !fin.alFirmar && fin.iso==="2027-05-31",
+     "el financiamiento son 279.882,14, y la Caixa se lo paga a Plano el 31/05/2027", fin && fin.iso);
   const bp = T.find(function(t){return t.condonable;});
   ok(bp && Math.abs(bp.monto-43413.08)<1e-9, "la Bom Pagador sigue en 43.413,08, condonable");
   // ARREGLO 276: los montos ya no son los del papel (24 × 1.000 + 2.451,06 =
@@ -11189,8 +11190,8 @@ console.log("\nARREGLO 265 · el contrato firmado, actualizar sin perder lo paga
   ok(!P.quitar.some(function(c){return c.id==="x1";}) && !P.ajustar.some(function(a){return a.c.id==="x1";}),
      "una cuota suya metida a mano no se toca");
   const aj = {}; P.ajustar.forEach(function(a){ aj[a.c.id]=a.cambios; });
-  ok(aj.o2 && Math.abs(aj.o2.monto-279882.14)<1e-9 && aj.o2.pagado===true && aj.o2.fechaPago==="2026-11-03",
-     "el financiamiento se corrige a 279.882,14 y queda liquidado el 03/11");
+  ok(aj.o2 && Math.abs(aj.o2.monto-279882.14)<1e-9 && aj.o2.iso==="2027-05-31" && aj.o2.pagado===undefined,
+     "el financiamiento se corrige a 279.882,14 y al 31/05/2027, sin pagar (ARREGLO 280)");
   ok(aj.o1 && aj.o1.monto===undefined && aj.o1.pagado===undefined && aj.o1.clave==="viz:senal",
      "la señal ya pagada solo recibe su clave: ni monto ni fecha cambian");
   ok(aj.o3 && aj.o3.clave==="viz:bompag" && aj.o3.monto===undefined, "la Bom Pagador se queda como estaba");
@@ -11421,6 +11422,47 @@ console.log("\nARREGLO 278 · una cuota del contrato borrada se queda quitada");
      "quitar o devolver no mueve ninguna cuenta ni ningún lote");
   ok(/devolverQuitadasViz\(/.test(sinComentarios(sacarFuncion("_inmTarjeta"))), "la tarjeta dice lo quitado y ofrece devolverlo");
   delete global.confirm; global.alert=_alertAntes;
+  S.inmuebles=[]; S.inmCuotas=[];
+}
+
+// ARREGLO 280: el financiamiento de la Caixa ya no es "pagado al firmar": el
+// portal de Plano lo pone el 31/05/2027. Lo que la app marcó sola vuelve a
+// pendiente; lo pagado de verdad no se toca, y no avisa ni vence como suyo.
+console.log("\nARREGLO 280 · el financiamiento Caixa espera al 31/05/2027");
+{
+  const _alertAntes=global.alert;
+  const T = F._vizCuotasNuevas();
+  const mk=function(){ return T.map(function(t,i){ return {id:"c"+i,inmId:"i1",concepto:t.concepto,iso:t.iso,monto:t.monto,grupo:t.grupo,
+    clave:"viz:"+t.clave,debito:!!t.debito,banco:!!t.banco,condonable:!!t.condonable,pagado:false,egresoId:null,montoPagado:null}; }); };
+  S.inmuebles=[{id:"i1",nombre:"Apto 1818 · VIZ",vendedor:"Plano & Plano",moneda:"BRL",precio:350246.28,tipo:"personal",cuentaId:""}];
+  const inm=S.inmuebles[0];
+  const q=function(k){ return S.inmCuotas.find(function(c){return c.clave==="viz:"+k;}); };
+  // Como lo dejó v361 en producción: el financiamiento pagado el 03/11 por la app.
+  S.inmCuotas=mk();
+  Object.assign(q("caixa-fin"),{iso:"2026-11-03",pagado:true,fechaPago:"2026-11-03"});
+  const P=F._vizPlan(inm);
+  const a=P.ajustar.find(function(x){return x.c.clave==="viz:caixa-fin";});
+  ok(F._vizPendiente(P) && a && a.cambios.pagado===false && a.cambios.fechaPago===null && a.cambios.iso==="2027-05-31",
+     "el que la app dio por pagado al firmar vuelve a pendiente, al 31/05/2027", a && JSON.stringify(a.cambios));
+  ok(P.ajustar.length===1 && P.nuevas.length===0 && P.quitar.length===0, "y es lo único que cambia", P.ajustar.length);
+  Object.keys(a.cambios).forEach(function(k){ a.c[k]=a.cambios[k]; });
+  ok(!F._vizPendiente(F._vizPlan(inm)), "aplicado, ya no queda nada pendiente");
+  // Lo pagado de verdad (con egreso, con monto, u otro día) no se toca.
+  [{egresoId:"e9"},{montoPagado:279882.14},{fechaPago:"2027-05-31"}].forEach(function(extra,i){
+    S.inmCuotas=mk(); Object.assign(q("caixa-fin"),{pagado:true,fechaPago:"2026-11-03"},extra);
+    ok(!F._vizPlan(inm).ajustar.some(function(x){return x.c.clave==="viz:caixa-fin";}),
+       "un pago de verdad no se deshace ("+Object.keys(extra)[0]+")");
+  });
+  // Pendiente, no es una cuota suya: no suma, no es la próxima, no vence, no avisa.
+  S.inmCuotas=mk();
+  const r=F._inmResumen(inm);
+  ok(Math.abs(r.banco-279882.14)<0.005 && r.bancoProx && r.bancoProx.iso==="2027-05-31", "va al dinero del banco, con su fecha");
+  ok(!r.vencidas.some(function(c){return c.banco;}) && !(r.prox&&r.prox.banco) && !r.proximas.some(function(c){return c.banco;}),
+     "ni vence, ni es la próxima, ni avisa como suya");
+  S.inmCuotas.forEach(function(c){ if(!c.banco && c.iso<"2027-06-01") c.pagado=true; });
+  const r2=F._inmResumen(inm);
+  ok(!(r2.prox&&r2.prox.banco), "aunque sea lo primero que queda sin pagar");
+  global.alert=_alertAntes;
   S.inmuebles=[]; S.inmCuotas=[];
 }
 
