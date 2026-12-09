@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261209_v362";
+var APP_VERSION = "20261209_v363";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -14027,14 +14027,20 @@ function _inmResumen(inm){
         if(!g.prox || String(c.iso)<String(g.prox.iso)) g.prox=c;
       }
     }
-    if(!c.pagado){
+    // ARREGLO 280: lo que la Caixa le paga a Plano no es una cuota suya: no
+    // cuenta como la próxima ni como vencida. Hasta este arreglo nacía pagado
+    // y nunca llegaba aquí; desde que espera al 31/05/2027, sí.
+    if(!c.pagado && c.banco){
+      if(!out.bancoProx || String(c.iso)<String(out.bancoProx.iso)) out.bancoProx=c;
+    }
+    else if(!c.pagado){
       if(c.iso && c.iso<hoy) out.vencidas.push(c);
       else {
         if(!out.prox || String(c.iso)<String(out.prox.iso)) out.prox=c;
         // Lo que el banco paga a la constructora no es un pago suyo: no se
         // le avisa como si tuviera que pagarlo.
         var dd=_inmDias(c.iso);
-        if(!c.banco && dd!==null && dd<=_INM_AVISO_DIAS) out.proximas.push(c);
+        if(dd!==null && dd<=_INM_AVISO_DIAS) out.proximas.push(c);
       }
     }
   });
@@ -15950,7 +15956,8 @@ function _inmTarjeta(inm){
     h+="<div style='margin-top:11px;background:var(--bg);border:1px solid var(--ln);border-radius:10px;padding:10px 12px'>"+
        "<div style='font-size:10px;font-weight:800;letter-spacing:.09em;color:var(--tx4)'>LO PONE EL BANCO</div>"+
        "<div style='font-size:18px;font-weight:800;margin-top:3px'>"+mon+" "+f2(r.banco)+"</div>"+
-       "<div style='font-size:11px;color:var(--tx4);margin-top:2px'>no sale de tus cuentas</div></div>";
+       "<div style='font-size:11px;color:var(--tx4);margin-top:2px'>no sale de tus cuentas"+
+         (r.bancoProx?" · la Caixa se lo paga a Plano el "+_escAud(ds(r.bancoProx.iso)):"")+"</div></div>";
   }
   // La condonable tampoco suma — pero esconderla sería peor: si falla la
   // condición la tiene que pagar entera.
@@ -16410,7 +16417,11 @@ var _VIZ = {
   precio:350246.28, tipo:"personal", firmado:"2026-11-03",
   cuotas:[
     {clave:"senal",     grupo:"plano", concepto:"Señal",                   iso:"2026-10-13", monto:500.00},
-    {clave:"caixa-fin", grupo:"caixa", concepto:"Financiamiento Caixa",    iso:"2026-11-03", monto:279882.14, banco:true, alFirmar:true},
+    // ARREGLO 280: el portal de Plano (su extracto del 09/12) lo pone el
+    // 31/05/2027: es cuando la Caixa se lo paga a Plano, no al firmar. Antes
+    // nacía "pagado el 03/11" (alFirmar) y eso no lo dice nadie. Sigue siendo
+    // dinero del banco: no sale de su cuenta, no suma a lo que debe, no avisa.
+    {clave:"caixa-fin", grupo:"caixa", concepto:"Financiamiento Caixa",    iso:"2027-05-31", monto:279882.14, banco:true},
     {clave:"tarifa",    grupo:"caixa", concepto:"Tarifa de evaluación",    iso:"2026-11-03", monto:4198.23},
     {clave:"seguro0",   grupo:"caixa", concepto:"Seguro al contado",       iso:"2026-11-03", monto:54.49},
     {clave:"bompag",    grupo:"plano", concepto:"Parcela Bom Pagador",     iso:"2027-02-02", monto:43413.08, condonable:true},
@@ -16487,6 +16498,17 @@ function _vizPlan(inm){
         if(!!c.debito!==!!tv.debito) cv.debito=!!tv.debito;
         if(Object.keys(cv).length) ajustar.push({c:c, cambios:cv, t:tv, cal:true});
       }
+      // ARREGLO 280: la cuota del banco que la APP dio por pagada al firmar
+      // (sin egreso, sin monto pagado, con la fecha de la firma) no la pagó
+      // nadie todavía: la plantilla ya no lo dice, así que vuelve a pendiente
+      // con su fecha. Lo pagado de verdad, o marcado por ella otro día, no se
+      // toca: lleva egreso, monto o una fecha distinta.
+      else if(tv && tv.banco && !tv.alFirmar && c.pagado && !c.egresoId && !c.montoPagado &&
+              c.fechaPago===_VIZ.firmado){
+        var cb={pagado:false, fechaPago:null};
+        if(c.iso!==tv.iso) cb.iso=tv.iso;
+        ajustar.push({c:c, cambios:cb, t:tv});
+      }
       return;
     }
     var cn=String(c.concepto||"");
@@ -16547,9 +16569,10 @@ function actualizarContratoViz(id){
     if(cb.monto!==undefined) d.push(f2(a.c.monto)+" → "+f2(cb.monto));
     if(cb.iso) d.push(ds(a.c.iso)+" → "+ds(cb.iso));
     if(cb.pagado) d.push("la Caixa ya se la pagó a Plano al firmar");
+    if(cb.pagado===false) d.push("todavía no está pagado: la Caixa se lo paga a Plano en esa fecha (no sale de tu cuenta)");
     if(d.length) txt+="Se CORRIGE "+a.c.concepto+": "+d.join(" · ")+"\n";
   });
-  if(viejas.some(function(a){return a.cambios.monto!==undefined||a.cambios.iso||a.cambios.pagado;})) txt+="\n";
+  if(viejas.some(function(a){return a.cambios.monto!==undefined||a.cambios.iso||a.cambios.pagado!==undefined;})) txt+="\n";
   // ARREGLO 276: las del calendario son cientos (420 de la Caixa): se dicen por
   // grupo, con lo que suman antes y después. Una línea por cuota no cabría.
   var cal=plan.ajustar.filter(function(a){ return a.cal; });
