@@ -8328,7 +8328,9 @@ console.log("\n— FASE 2: la cuenta madre —");
      "el boton deja el traspaso escrito y lleva a Traspasos");
   ok(!/S\.traspasos\.push/.test(ir) && !/\.saldo\s*=/.test(ir) && !/saveData\(\)/.test(ir),
      "y no mueve ni un centavo por su cuenta");
-  ok(/Math\.min\(s\.falta/.test(ir),
+  // ARREGLO 283: el tope ya no es el sueldo calculado sino lo que SOBRA de
+  // verdad (_sobranteSueldo().puede), y sigue sin pasar del saldo de origen.
+  ok(/Math\.min\(so\.puede, *Math\.round\(\(parseFloat\(origen\.saldo\)/.test(ir),
      "nunca pide mas de lo que hay en la cuenta de origen");
 
   // 9. La tarjeta de Egresos compara las dos cifras y nombra la que falta.
@@ -8336,7 +8338,7 @@ console.log("\n— FASE 2: la cuenta madre —");
   ok(/💜 TU SUELDO, APARTADO/.test(eg), "la tarjeta esta en Egresos → Personal");
   ok(/Tuyo acumulado \(gastable hoy\)/.test(eg) &&
      /Apartado en tus cuentas 💜/.test(eg) &&
-     /Te falta apartar/.test(eg),
+     /Tu sueldo sin apartar/.test(eg) && /_filasSobraSueldo\(fila\)/.test(eg),
      "y dice las tres cifras: lo tuyo, lo apartado y lo que falta");
   ok(/var sa=sueldoApartado\(\);/.test(eg),
      "que salen del mismo sitio que el capital");
@@ -16511,6 +16513,71 @@ console.log("\nARREGLO 282 · una venta de USDT siempre sale de una cuenta");
   F._cubrirUsdtParaVenta({cuentaId:"julio"}, 10);
   ok(S.traspasos.length===2 && S.traspasos[0].id!==S.traspasos[1].id,
      "dos traspasos seguidos no comparten id");
+}
+
+console.log("\nARREGLO 283 · el sueldo se aparta solo si sobra de verdad");
+{
+  const nombres=["_ctaDestinoSueldo","_esCtaSueldo","_sobranteSueldo","_txtNoSobraSueldo","_frenoApartarSueldo"];
+  let CONC, SUE, RESP, AV;
+  const mk = (S2) => new Function("S","sueldoApartado","conciliacionCapital","getRateToUsdt","f2","alert","confirm",
+    nombres.map(sacarFuncion).join("\n")+"\nreturn {"+nombres.join(",")+"};")(
+      S2, ()=>SUE, ()=>CONC, ()=>NaN, (n)=>Number(n).toFixed(2), (m)=>AV.push(m), (m)=>{AV.push(m); return RESP;});
+  const S2={cuentas:[
+    {id:"per",nombre:"BINANCE PERSONAL",moneda:"USDT",esPersonal:true,saldo:5,activa:true},
+    {id:"sue",nombre:"MI SUELDO BINANCE",moneda:"USDT",esPersonal:true,saldo:0,activa:true},
+    {id:"emp",nombre:"BINANCE SAIPHA",moneda:"USDT",saldo:200,activa:true}]};
+  const G=mk(S2);
+  ok(G._ctaDestinoSueldo().id==="sue", "la cuenta del sueldo se busca por nombre, no es la primera 💜");
+  ok(G._esCtaSueldo(S2.cuentas[1]) && !G._esCtaSueldo(S2.cuentas[0]), "y solo esa es la del sueldo");
+
+  // sobra = diferencia + sueldo; se aparta lo menor de sueldo y sobra.
+  SUE={falta:80}; CONC={configurada:true, diferencia:-80};
+  let so=G._sobranteSueldo();
+  ok(so.ok && so.sobra===0 && so.puede===0, "conciliación con faltante igual al sueldo → sobra 0, no se aparta nada");
+  CONC.diferencia=-30; so=G._sobranteSueldo();
+  ok(so.sobra===50 && so.puede===50, "sobran 50 de 80 de sueldo → se pueden apartar 50");
+  CONC.diferencia=-120; so=G._sobranteSueldo();
+  ok(so.puede===0 && so.faltaEmpresa===40, "si falta más que el sueldo, dice cuánto le falta a la empresa");
+  CONC.diferencia=25; so=G._sobranteSueldo();
+  ok(so.sobra===105 && so.puede===80, "si sobra más que el sueldo, el tope es el sueldo");
+  CONC={configurada:false}; so=G._sobranteSueldo();
+  ok(!so.ok && so.puede===0, "sin apertura no se inventa: no se deja apartar");
+
+  // El freno del guardado.
+  const emp=S2.cuentas[2], sue=S2.cuentas[1], per=S2.cuentas[0];
+  SUE={falta:80}; CONC={configurada:true, diferencia:-80}; AV=[]; RESP=true;
+  ok(G._frenoApartarSueldo(emp,sue,10)===false && /No sobra nada/.test(AV[0]), "con sobrante 0 no deja apartar");
+  CONC.diferencia=-30; AV=[];
+  ok(G._frenoApartarSueldo(emp,sue,60)===false && /más de lo que sobra/.test(AV[0]), "con sobrante 50 no deja apartar 60");
+  AV=[]; RESP=false;
+  ok(G._frenoApartarSueldo(emp,sue,50)===false && /Ya moviste este dinero/.test(AV[0]), "50 pregunta si ya se movió, y con un no no guarda");
+  AV=[]; RESP=true;
+  ok(G._frenoApartarSueldo(emp,sue,50)===true, "con un sí, se guarda");
+  AV=[];
+  ok(G._frenoApartarSueldo(emp,per,500)===true && AV.length===0, "un traspaso a otra cuenta 💜 no pasa por este freno");
+  ok(G._frenoApartarSueldo(per,sue,500)===true && AV.length===0, "ni uno entre cuentas suyas");
+
+  // saveTraspaso lo llama ANTES de mover saldos, y después del freno de saldo.
+  const st=sinComentarios(sacarFuncion("saveTraspaso"));
+  const iF=st.indexOf("if(!_frenoApartarSueldo(cO, cD, montoDest)) return;");
+  ok(iF>0 && iF<st.indexOf("cO.saldo=Math.round") && iF>st.indexOf("Saldo insuficiente"),
+     "el guardado del traspaso frena y pregunta antes de mover ningún saldo");
+
+  // El saldo de la cuenta del sueldo no es a mano.
+  const up=sinComentarios(sacarFuncion("updateCuentaSaldo"));
+  const iU=up.indexOf("if(_esCtaSueldo(c)){");
+  ok(iU>0 && /R\(\); return;/.test(up.slice(iU,iU+500)) && iU<up.indexOf("c.saldo=v"),
+     "su saldo no se puede escribir a mano");
+  ok(/if\(_esCtaSueldo\(c\)\) return;/.test(sinComentarios(sacarFuncion("sincronizarSaldosUsdt"))),
+     "ni lo pisa el inventario");
+  ok(/if\(_esCtaSueldo\(c\)\) return null;/.test(sinComentarios(sacarFuncion("_saldoAManoInfo"))),
+     "y deja de enseñarse como «a mano»");
+
+  // Las pantallas: el número grande es lo que se puede apartar, y sin sobra no hay botón.
+  const bq=sinComentarios(sacarFuncion("_htmlBloqueSueldo"));
+  ok(/f2\(so\.puede\)/.test(bq) && /so\.puede>0\.005\)/.test(bq), "la tarjeta enseña lo que se puede apartar y sin sobra no da botón");
+  const ir2=sinComentarios(sacarFuncion("irAApartarSueldo"));
+  ok(/so\.puede<=0\.005\)\{ alert\(_txtNoSobraSueldo\(so\)\); return; \}/.test(ir2), "el botón tampoco escribe nada si no sobra");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
