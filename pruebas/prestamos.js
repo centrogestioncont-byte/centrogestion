@@ -11466,6 +11466,44 @@ console.log("\nARREGLO 280 · el financiamiento Caixa espera al 31/05/2027");
   S.inmuebles=[]; S.inmCuotas=[];
 }
 
+// ARREGLO 281: en el ✏️ de «Este mes», un 0 quita la cuota por la misma
+// puerta que «Borrar la cuota» (delCuotaInm), y queda apuntada como quitada.
+console.log("\nARREGLO 281 · un 0 en el ✏️ de «Este mes» quita la cuota");
+{
+  const _alertAntes=global.alert;
+  const T = F._vizCuotasNuevas();
+  S.inmuebles=[{id:"i1",nombre:"Apto 1818 · VIZ",vendedor:"Plano & Plano",moneda:"BRL",precio:350246.28,tipo:"personal",cuentaId:""}];
+  S.inmCuotas=T.map(function(t,i){ return {id:"c"+i,inmId:"i1",concepto:t.concepto,iso:t.iso,monto:t.monto,grupo:t.grupo,
+    clave:"viz:"+t.clave,debito:!!t.debito,banco:!!t.banco,condonable:!!t.condonable,pagado:false}; });
+  const inm=S.inmuebles[0], n0=S.inmCuotas.length;
+  const q=function(k){ return S.inmCuotas.find(function(c){return c.clave==="viz:"+k;}); };
+  const sal=(S.cuentas||[]).map(function(c){return c.saldo;}).join();
+  let alertado=0;
+  global.alert=function(){ alertado++; };
+  global.prompt=function(){ return "0"; }; global.confirm=function(){ return false; };
+  F.editarMontoCuotaInm(q("tarifa").id);
+  ok(S.inmCuotas.length===n0 && q("tarifa").monto===4198.23 && !inm.vizQuitadas && alertado===0,
+     "0 y luego Cancelar: no se borra ni cambia nada, y no dice 'no se entendió'");
+  global.confirm=function(){ return true; };
+  F.editarMontoCuotaInm(q("tarifa").id);
+  ok(S.inmCuotas.length===n0-1 && !q("tarifa"), "0 y Aceptar: la cuota se quita");
+  ok(JSON.stringify(inm.vizQuitadas)==='["tarifa"]' && !F._vizPendiente(F._vizPlan(inm)),
+     "queda apuntada como quitada y el calendario no la vuelve a meter");
+  global.prompt=function(){ return "0,00"; };
+  F.editarMontoCuotaInm(q("seguro0").id);
+  ok(!q("seguro0") && inm.vizQuitadas.length===2, "0,00 también vale");
+  global.prompt=function(){ return "-5"; };
+  const c1=q("caixa-1"); F.editarMontoCuotaInm(c1.id);
+  ok(q("caixa-1") && c1.monto===T.find(function(t){return t.clave==="caixa-1";}).monto && alertado===1,
+     "un negativo no se entiende: no cambia nada y lo dice");
+  ok((S.cuentas||[]).map(function(c){return c.saldo;}).join()===sal, "quitar no mueve ninguna cuenta");
+  const ed=sinComentarios(sacarFuncion("editarMontoCuotaInm"));
+  ok(/m===0\)\{\s*delCuotaInm\(id\)/.test(ed) && !/filter/.test(ed.split("m===0")[1].split(";")[0]) && !/_marcarBorradoMerge/.test(ed),
+     "borra por delCuotaInm(), sin una segunda manera de borrar");
+  delete global.prompt; delete global.confirm; global.alert=_alertAntes;
+  S.inmuebles=[]; S.inmCuotas=[];
+}
+
 // ══════════════════════════════════════════════════════════════════════
 // ARREGLO 137 · una marca de borrado se puede LEVANTAR, y el levantamiento viaja
 // ══════════════════════════════════════════════════════════════════════

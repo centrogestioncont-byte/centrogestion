@@ -4800,6 +4800,10 @@ Plano; la clave sigue siendo `itbi`.
   NO son los boletos**: con «Base de datos» dada, cada fila sale descontada al
   1 % por mes hasta esa fecha (1.142,63 ÷ 1,01 = 1.131,32). Las parcelas se
   quedan en 1.142,63 y se corrigen al pagar.
+- **Un 0 en el ✏️ de «Este mes» quita la cuota** (ARREGLO 281). Antes
+  contestaba "no se entendió" y borrar quedaba tras «Ver cuotas». Pasa por
+  `delCuotaInm`, la única puerta: pregunta, marca el borrado y la apunta como
+  quitada (278). Un negativo sigue sin entenderse.
 
 
 ---
