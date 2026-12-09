@@ -7573,3 +7573,43 @@ ninguno, dice que primero registre ese otro préstamo.
 Medido con su copia del 24/11 más sus abonos: 845 → 500 con la venta del LOTE 2
 por 345 queda 500 en un préstamo y 345 en el otro, los dos saldados; cuentas y
 lotes idénticos; el "te sobran" se mueve 0,19 (tasa del 23/11 contra la de hoy).
+
+---
+
+## Una venta de USDT siempre sale de una cuenta (ARREGLO 282)
+
+El traspaso automático del ARREGLO 130 solo corre si la venta lleva su
+**Cuenta USDT (Binance)**. No la llevaba: el selector abría en *"-- Sin afectar
+cuenta --"* y `saveIU` dejaba `cuentaId:""` después de cada guardado. Las ventas
+P2P de bolívares del **08 y 09/12** se guardaron sin cuenta: a BINANCE JULIO no se
+le restó nada, el traspaso desde BINANCE SAIPHA no saltó, y hubo que cuadrar los
+saldos a mano (Julio 37,49, Saipha 0).
+
+- **Una venta sin cuenta NO se guarda**: `saveIU` avisa y para, antes de
+  confirmar y de traspasar nada. La compra sigue pudiendo ir sin cuenta.
+- **La cuenta viene puesta** (`_ctaUsdtDefectoIU`): la última usada para ese
+  tipo y moneda; si no hay, en una venta por bolívares la de **BINANCE JULIO,
+  buscada por nombre** (el id cambia entre bases).
+- **Guardar no la borra** y la recuerda (`_recordarCtaIU`), en `localStorage`
+  como el tema: es del aparato, y una clave sincronizada obligaría a tocar las
+  cuatro listas del servidor.
+- **Se pone en `S` antes de dibujar el selector** (`_ponerCtaDefectoIU`, ARREGLO
+  143). Si ella toca el selector manda lo suyo (`_ctaTocada`); cambiar de tipo o
+  de moneda la suelta (`_soltarCtaIU`) y el dibujado pone la de ese tipo.
+- **Pegar texto y leer captura** pasan por `_rellenarDesdePegado` y luego por
+  `saveIU`: misma regla.
+- **El Excel de Binance no pasa por `saveIU`**: ya exigía cuenta; ahora además
+  traspasa lo que falte **antes** de mover el saldo de cada venta y en orden de
+  hora, solo si ese saldo se mueve, y lo dice al final. Con `avisos`,
+  `_cubrirUsdtParaVenta` no salta un alert por venta.
+- **El traspaso lleva `_idTraspasoNuevo()`**: en el Excel varias ventas caen en
+  el mismo milisegundo y `Date.now()` repetía ids.
+
+Medido en Chromium, v364 contra v365: pegar una venta de 60 USDT con Julio en 0 y
+Saipha en 100 → v364 la guardaba **sin cuenta y sin traspaso**; v365 abre con
+Julio, traspasa **60,00 desde Saipha** y lo avisa. Elegir el vacío no guarda; la
+siguiente venta sale otra vez con Julio. El Excel con dos ventas (30 + 25)
+traspasa 30 y 25. 24 pestañas, 0 errores; 12 pruebas negativas, 12 cazadas.
+
+**Lo que NO repara:** las ventas del 08 y 09/12 ya guardadas sin cuenta, ni los
+saldos que se cuadraron a mano. Eso se queda como está.

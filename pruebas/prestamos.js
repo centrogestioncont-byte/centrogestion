@@ -80,7 +80,7 @@ const NECESARIAS = ["_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFue
                     "_inventarioBs", "_umbralBsReales", "_colchonIdaAhora", "_tasasSinBs",
                     // ARREGLO 133
                     "_inventarioBrl", "_umbralBrlReales", "_colchonVueltaAhora", "_tasasSinBrl",
-                    "_saldoCtaUsdt", "_otrasCtasUsdt", "_cubrirUsdtParaVenta", "_setAprox", "publicarRecomendadas",
+                    "_saldoCtaUsdt", "_otrasCtasUsdt", "_idTraspasoNuevo", "_cubrirUsdtParaVenta", "_setAprox", "publicarRecomendadas",
                     "_campoAprox", "_htmlPublicaHoy", "guardarColchones", "_htmlCalceCuerpo", "_botonTasaUsdt",
                     "_calceK", "_calceGan", "_calceVuelta", "_calceIda", "_cg", "_cgSet", "_cgFraccion",
                     "_htmlPalancaVenta", "_permutaSugerida", "_prConPermuta", "_htmlPermutaFuera", "_usarPermutaSugerida", "txMetodo", "esCalceDirecto", "esRutaCalce", "getAutoRates", "_cgBase", "_cgGanUsdt", "_htmlComparaTasa", "_htmlPiePub", "_htmlDifPub", "_motivoPub", "_htmlCalceRes", "_htmlCalceCuerpo", "_cgModo", "_cgFuente",
@@ -16414,6 +16414,103 @@ console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro prést
   const tg=sinComentarios(sacarFuncion("toggleCuentaCaixinha"));
   ok(/if\(c\._reservaPorCaixinha\)\{ c\.esReserva=false/.test(tg), "quitar la marca solo quita la reserva que puso la caixinha");
   ok(/esReserva:true, esCaixinha:true/.test(sinComentarios(sacarFuncion("crearCaixinha"))), "la caixinha nace como reserva: cuenta en el capital, no se ofrece para operar");
+}
+
+// ══════════════════════════════════════════════════════════════════════
+console.log("\nARREGLO 282 · una venta de USDT siempre sale de una cuenta");
+{
+  // Las funciones del selector, sueltas, con su S y sin localStorage (en node
+  // no existe: tiene que funcionar igual con la memoria).
+  const varLs = (HTML.match(/var _CTA_IU_LS=[^\n]*/)||[""])[0];
+  ok(!!varLs, "la clave de lo recordado está declarada");
+  const mk = () => new Function("S", varLs + "\n" +
+    ["_claveCtaIU","_ctaUsdtValidaIU","_ultCtaIU","_recordarCtaIU","_ctaUsdtDefectoIU","_ponerCtaDefectoIU","_soltarCtaIU"].map(sacarFuncion).join("\n") +
+    "\nreturn {_claveCtaIU,_ctaUsdtValidaIU,_ultCtaIU,_recordarCtaIU,_ctaUsdtDefectoIU,_ponerCtaDefectoIU,_soltarCtaIU};");
+  const S2 = { cuentas: [
+    {id:"c9a",nombre:"Binance Saipha",moneda:"USDT",saldo:50,activa:true},
+    {id:"c7x",nombre:"BINANCE JULIO",moneda:"USDT",saldo:0,activa:true},
+    {id:"bdv",nombre:"BANCO DE VENEZUELA",moneda:"VES",saldo:1000,activa:true}
+  ]};
+  let G = mk()(S2);
+  ok(G._ctaUsdtDefectoIU({tipo:"venta",monedaVenta:"VES"})==="c7x",
+     "venta por bolívares sin nada recordado → BINANCE JULIO, buscada por nombre");
+  ok(G._ctaUsdtDefectoIU({tipo:"venta",monedaVenta:"BRL"})==="" && G._ctaUsdtDefectoIU({tipo:"compra",moneda:"BRL"})==="",
+     "en otra moneda o en una compra no se inventa ninguna");
+  G._recordarCtaIU({tipo:"venta",monedaVenta:"VES",cuentaId:"c9a"});
+  ok(G._ctaUsdtDefectoIU({tipo:"venta",monedaVenta:"VES"})==="c9a",
+     "después de guardar, la siguiente venta del mismo tipo sale con la última cuenta usada");
+  ok(G._ctaUsdtDefectoIU({tipo:"compra",moneda:"VES"})==="",
+     "y lo recordado de una venta no se cuela en una compra");
+  S2.cuentas[0].activa=false;
+  ok(G._ctaUsdtDefectoIU({tipo:"venta",monedaVenta:"VES"})==="c7x",
+     "si la recordada se desactivó, vuelve a la de Julio");
+  S2.cuentas[0].activa=true;
+  G = mk()(S2);
+  S2.nIU={tipo:"venta",monedaVenta:"VES",cuentaId:""};
+  G._ponerCtaDefectoIU();
+  ok(S2.nIU.cuentaId==="c7x", "el formulario abre la venta con la cuenta ya puesta en S");
+  S2.nIU={tipo:"venta",monedaVenta:"VES",cuentaId:"",_ctaTocada:true};
+  G._ponerCtaDefectoIU();
+  ok(S2.nIU.cuentaId==="", "si ella tocó el selector, no se le pone nada encima");
+  S2.nIU={tipo:"venta",monedaVenta:"VES",cuentaId:"c9a",_ctaTocada:true};
+  G._soltarCtaIU();
+  ok(S2.nIU.cuentaId==="" && S2.nIU._ctaTocada===false, "cambiar de tipo o moneda suelta la cuenta");
+
+  // ── saveIU ─────────────────────────────────────────────────────────
+  const sv=sinComentarios(sacarFuncion("saveIU"));
+  const iBlq=sv.indexOf('if(f.tipo==="venta" && !_ctaUsdtValidaIU(f.cuentaId)){');
+  ok(iBlq>0 && /return;/.test(sv.slice(iBlq, iBlq+400)),
+     "una venta sin cuenta de USDT no se guarda");
+  ok(iBlq>0 && iBlq < sv.indexOf("VENTA de ") && iBlq < sv.indexOf("_cubrirUsdtParaVenta("),
+     "y se para ANTES de confirmar y de traspasar nada");
+  ok(!/f\.tipo==="compra" && !_ctaUsdtValidaIU/.test(sv),
+     "la compra sigue pudiendo guardarse sin cuenta");
+  const reset=(sv.match(/S\.nIU=\{[^}]*\}/)||[""])[0];
+  ok(/cuentaId:f\.cuentaId/.test(reset) && !/cuentaId:""/.test(reset),
+     "guardar ya no borra la cuenta de USDT");
+  ok(sv.indexOf("_recordarCtaIU(f)")>0 && sv.indexOf("_recordarCtaIU(f)") < sv.indexOf("S.nIU={"),
+     "y la recuerda para ese tipo antes de vaciar el formulario");
+
+  // ── El formulario y el pegado ──────────────────────────────────────
+  const ri=sinComentarios(sacarFuncion("rInventarioUsdt"));
+  ok(ri.indexOf("_ponerCtaDefectoIU()")>0 && ri.indexOf("_ponerCtaDefectoIU()") < ri.indexOf("var cOpts="),
+     "el dibujado pone la cuenta ANTES de armar el selector");
+  ok(/S\.nIU\.cuentaId=this\.value;S\.nIU\._ctaTocada=true/.test(ri),
+     "elegir en el selector cuenta como decisión suya");
+  ok(/S\.nIU\.monedaVenta=this\.value;_soltarCtaIU\(\)/.test(ri) && /S\.nIU\.moneda=this\.value;_soltarCtaIU\(\)/.test(ri),
+     "cambiar la moneda suelta la cuenta de antes");
+  ok(/_soltarCtaIU\(\)/.test(sacarFuncion("_tipoIU")), "y cambiar de compra a venta también");
+  const rp=sinComentarios(sacarFuncion("_rellenarDesdePegado"));
+  ok(/_soltarCtaIU\(\)/.test(rp) && /_ponerCtaDefectoIU\(\)/.test(rp),
+     "pegar texto o leer una captura deja la venta con su cuenta puesta");
+
+  // ── El Excel de Binance no pasa por saveIU: la misma regla, aquí ──
+  const bi=sinComentarios(sacarFuncion("_binImportar"));
+  ok(/sinCuenta/.test(bi) && /return;/.test(bi.slice(bi.indexOf("sinCuenta.length"), bi.indexOf("sinCuenta.length")+200)),
+     "el Excel tampoco registra una operación sin cuenta");
+  const iC=bi.indexOf("_cubrirUsdtParaVenta("), iM=bi.indexOf("_binMovsDeOp(o)");
+  ok(iC>0 && iM>0 && iC<iM, "el Excel traspasa lo que falte ANTES de mover el saldo de la venta");
+  ok(/o\.tipo==="venta" && mueve\[o\.cuentaId\]/.test(bi),
+     "y solo cuando ese saldo se mueve");
+  ok(/_traspIU/.test(bi.slice(bi.lastIndexOf("alert("))),
+     "y lo que traspasó lo dice al terminar");
+
+  // Con `avisos`, sin cuenta de donde traspasar no salta un alert por venta.
+  S.cuentas=[{id:"julio",nombre:"BINANCE JULIO",moneda:"USDT",saldo:0,activa:true}];
+  S.traspasos=[];
+  const nAv=global.avisos.length, av=[];
+  F._cubrirUsdtParaVenta({cuentaId:"julio"}, 30, av);
+  ok(global.avisos.length===nAv && av.length===1 && /no puedo traspasar/.test(av[0]),
+     "en el Excel el aviso se junta para el final en vez de un alert por venta");
+  // Dos traspasos en el mismo milisegundo no repiten id.
+  S.cuentas=[{id:"julio",nombre:"BINANCE JULIO",moneda:"USDT",saldo:0,activa:true},
+             {id:"saipa",nombre:"BINANCE SAIPA",moneda:"USDT",saldo:500,activa:true}];
+  S.traspasos=[];
+  F._cubrirUsdtParaVenta({cuentaId:"julio"}, 10);
+  S.cuentas[0].saldo=0;
+  F._cubrirUsdtParaVenta({cuentaId:"julio"}, 10);
+  ok(S.traspasos.length===2 && S.traspasos[0].id!==S.traspasos[1].id,
+     "dos traspasos seguidos no comparten id");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
