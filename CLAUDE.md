@@ -5176,6 +5176,23 @@ silencio. Ahora van entre comillas con `_jsAttr` y las funciones buscan por
 porque la tarjeta compara con `===`. Y un cobro de Mercancía no se borra desde
 ahí: la venta seguiría contando su ganancia sin el cobro; se deshace la venta.
 
+### Vender no salda la factura (ARREGLO 279)
+
+Sus palabras del 09/12: *"la vendí a Yelimar en modo préstamo y la mercancía
+quedó vacía… no puedo ver cuáles parcelas pagué y cuáles están pendientes"*.
+`_estadoArt` miraba primero `vendido` y devolvía sin las parcelas, la vendida
+bajaba al plegable "ya vendidas" y su tarjeta no tenía ni "Pagar parcela" ni
+"Ver parcelas". La deuda seguía restándose del capital y no se veía en ningún
+sitio: un número que cuenta y no se enseña.
+
+- **Las parcelas salen de `_parcelasDeArt()`** y las llevan la de en mano y la
+  vendida. La tarjeta las dibuja con la misma `filasDeuda()`.
+- **Una vendida que debe se queda ARRIBA** (`_artSigueArriba`) con "Pagar
+  parcela" como botón principal, y baja a "ya vendidas" cuando la factura queda
+  pagada. "Tienes invertido" sigue leyendo solo lo que está en mano.
+- **"Ver parcelas" sale en toda compra en parcelas**, vendida o pagada: cuáles
+  pagó, cuándo y desde qué cuenta es lo que le preguntan.
+
 ### Lo que NO entró, y es a propósito
 
 - **Cantidad por artículo.** Una cosa, un registro. Con cantidad habría que

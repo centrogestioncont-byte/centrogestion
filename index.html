@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261207_v361";
+var APP_VERSION = "20261209_v362";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -15430,8 +15430,13 @@ function rMercancia(){
         "</div>"+
       "</div>";
 
-  var lista = enMano.length
-    ? enMano.map(_filaArticulo).join("")
+  // ARREGLO 279: la lista de arriba es lo que tiene en mano MÁS lo vendido que
+  // todavía debe parcelas. "Tienes invertido" sigue leyendo solo `enMano`: lo
+  // vendido ya no es mercancía, aunque la factura siga viva.
+  var arriba=(S.articulos||[]).filter(_artSigueArriba);
+  vendidos=vendidos.filter(function(a){ return !_artSigueArriba(a); });
+  var lista = arriba.length
+    ? arriba.map(_filaArticulo).join("")
     : "<div style='text-align:center;padding:26px;color:var(--tx4);font-size:12px'>Nada en inventario todavía.</div>";
 
   var verVend=!!S._artVendidos;
@@ -15474,24 +15479,59 @@ function _verVendidosArt(){
 // la tarjeta, sus números y el botón principal. Calculado en cada uno, un día
 // la tarjeta diría "en parcelas" con el botón de Vender como principal.
 // Una compra en parcelas ya pagada entera vuelve a ser "en mano · pagada".
+// ARREGLO 279 · VENDER NO SALDA LA FACTURA
+// ──────────────────────────────────────────────────────────────────
+// Sus palabras del 09/12: "tenía una mercancía que aún estaba pendiente por
+// factura pero esa la vendí a Yelimar en modo préstamo y la mercancía quedó
+// vacía, o sea no puedo ver cuáles parcelas pagué y cuáles están pendientes…
+// me están preguntando cuántas parcelas he pagado de qué factura y cuánto me
+// falta y no me sale nada".
+//
+// Vender y deber son dos cosas distintas: la venta es con Yelimar, la factura
+// es con el proveedor, y vender no salda la factura. Pero `_estadoArt` miraba
+// primero `vendido` y devolvía SIN las parcelas, y la tarjeta de una vendida
+// no tenía "Pagar parcela" ni "Ver parcelas". La deuda seguía restándose del
+// capital (`_deudaParcelasTotalUSDT` no mira la venta) y no se veía en ningún
+// sitio de la app: un número que cuenta y no se enseña.
+//
+// Ahora el estado de las parcelas se calcula aparte (`_parcelasDeArt`) y lo
+// llevan las DOS: la que está en mano y la vendida. Escrito dentro de cada
+// rama, un día la vendida diría "debes 186" y la de en mano otra cosa con la
+// misma factura.
+function _parcelasDeArt(a){
+  if(!a||a.modoPago!=="parcelas") return null;
+  var cuotas=_cuotasArt(a.id);
+  var pend=cuotas.filter(function(c){ return _faltaParcelaArt(c).tot>0.004; });
+  if(!pend.length) return null;
+  var total=0, debe=0;
+  cuotas.forEach(function(c){ total+=(parseFloat(c.monto)||0)+(parseFloat(c.interes)||0); debe+=_faltaParcelaArt(c).tot; });
+  var pag=cuotas.length-pend.length;
+  return {txt:pag+" de "+cuotas.length+" pagada"+(pag===1?"":"s"),
+          debe:Math.round(debe*100)/100, pct:total>0?Math.round((total-debe)/total*100):0,
+          prox:pend[0], mon:pend[0].mon||a.mon};
+}
+// Una vendida que todavía debe parcelas se queda arriba, en la lista de
+// trabajo, y solo baja a "ya vendidas" cuando la factura queda pagada: lo que
+// ella tiene que pagar no puede vivir detrás de un plegable.
+function _artSigueArriba(a){
+  return a.estado!=="vendido" || !!_parcelasDeArt(a);
+}
 function _estadoArt(a){
+  var par=_parcelasDeArt(a);
   if(a.estado==="vendido"){
     var v=a.venta||{};
-    var como = v.cobro==="fiado" ? "fiada a "+_escAud(v.cliente||"") : (v.cobro==="prestamo" ? "como préstamo" : "de contado");
-    return {k:"vendida", chip:"✅ VENDIDA · "+como};
-  }
-  if(a.modoPago==="parcelas"){
-    var cuotas=_cuotasArt(a.id);
-    var pend=cuotas.filter(function(c){ return _faltaParcelaArt(c).tot>0.004; });
-    if(pend.length){
-      var total=0, debe=0;
-      cuotas.forEach(function(c){ total+=(parseFloat(c.monto)||0)+(parseFloat(c.interes)||0); debe+=_faltaParcelaArt(c).tot; });
-      var pag=cuotas.length-pend.length;
-      return {k:"parcelas", chip:"📅 EN PARCELAS · "+pag+" de "+cuotas.length+" pagada"+(pag===1?"":"s"),
-              debe:Math.round(debe*100)/100, pct:total>0?Math.round((total-debe)/total*100):0,
-              prox:pend[0], mon:pend[0].mon||a.mon};
+    var como = v.cobro==="fiado" ? "fiada a "+_escAud(v.cliente||"")
+             : (v.cobro==="prestamo" ? "como préstamo"+(v.cliente?" a "+_escAud(v.cliente):"") : "de contado");
+    var e={k:"vendida", chip:"✅ VENDIDA · "+como};
+    if(par){
+      e.chip+=" · 📅 "+par.txt;
+      e.debe=par.debe; e.pct=par.pct; e.prox=par.prox; e.mon=par.mon;
     }
+    return e;
   }
+  if(par)
+    return {k:"parcelas", chip:"📅 EN PARCELAS · "+par.txt,
+            debe:par.debe, pct:par.pct, prox:par.prox, mon:par.mon};
   return {k:"mano", chip:"📦 EN MANO · PAGADA"};
 }
 // Lo que ganaría si lo vende a lo que piensa. Lo leen la tarjeta y el total de
@@ -15551,6 +15591,14 @@ function _filaArticulo(a){
       "<b style='color:"+(col||"var(--tit)")+";text-align:right'>"+val+"</b></div>";
   };
   var conSigno = function(x){ return (x<0?"−":"+")+"$"+f2(Math.abs(x)); };
+  // La deuda de la factura se dibuja UNA vez y la usan la de en mano y la
+  // vendida (ARREGLO 279): escrita en cada rama se separarían.
+  var filasDeuda = function(){
+    return filaN("Todavía debes de la factura", f2(est.debe)+" "+_escAud(est.mon), "var(--avi)")+
+      "<div style='height:6px;background:var(--sup2);border-radius:4px;margin-top:7px;overflow:hidden'>"+
+        "<div style='height:100%;width:"+est.pct+"%;background:var(--avi)'></div></div>"+
+      (est.prox ? filaN("Próxima parcela · "+_escAud(est.prox.fecha), f2(_faltaParcelaArt(est.prox).tot)+" "+_escAud(est.mon)) : "");
+  };
   var costoTxt = f2(a.costo)+" "+_escAud(a.mon)+
     (gs.length?" + "+gs.length+" gasto"+(gs.length===1?"":"s"):"")+
     ((gs.length||(a.mon!=="USDT"&&a.mon!=="USD"))?" <span style='color:var(--tx4);font-weight:600'>· $"+f2(costo)+"</span>":"");
@@ -15558,7 +15606,8 @@ function _filaArticulo(a){
   if(vendido){
     cuerpo =
       filaN("Te costó → la vendiste en", f2(a.costo)+" "+_escAud(a.mon)+" → "+f2(a.venta.monto)+" "+_escAud(a.venta.mon))+
-      filaN("Ganaste", conSigno(gan), gan>=0?"var(--ok)":"var(--mal)");
+      filaN("Ganaste", conSigno(gan), gan>=0?"var(--ok)":"var(--mal)")+
+      (est.debe ? filasDeuda() : "");
   } else {
     cuerpo =
       filaN("Te costó", costoTxt)+
@@ -15566,12 +15615,7 @@ function _filaArticulo(a){
         ? f2(a.precioEsp)+" "+_escAud(a.monEsp||a.mon)
         : "<span style='color:var(--tx4);font-weight:600'>sin precio puesto</span>")+
       (ge ? filaN("Ganarías", conSigno(ge.gan), ge.gan>=0?"var(--ok)":"var(--mal)") : "")+
-      (est.k==="parcelas"
-        ? filaN("Todavía debes", f2(est.debe)+" "+_escAud(est.mon), "var(--avi)")+
-          "<div style='height:6px;background:var(--sup2);border-radius:4px;margin-top:7px;overflow:hidden'>"+
-            "<div style='height:100%;width:"+est.pct+"%;background:var(--avi)'></div></div>"+
-          (est.prox ? filaN("Próxima parcela · "+_escAud(est.prox.fecha), f2(_faltaParcelaArt(est.prox).tot)+" "+_escAud(est.mon)) : "")
-        : "");
+      (est.k==="parcelas" ? filasDeuda() : "");
   }
   var cab =
     "<div style='padding:11px 13px 0'>"+
@@ -15588,7 +15632,9 @@ function _filaArticulo(a){
   var masAbierto=String(S._artMas||"")===String(a.id);
   var bMas = "<button onclick='_verMasArt(\""+idA+"\")' title='Más opciones' style='"+_btnMerc("var(--sup2)","var(--tx2)")+";font-weight:800'>⋯</button>";
   var principal;
-  if(vendido) principal = "<div style='flex:1'></div>"+bMas;
+  if(vendido && est.debe)
+    principal = "<button onclick='_pagarProximaArt(\""+idA+"\")' style='"+_btnMerc("var(--ac)","var(--sobre-color)")+";font-weight:800;flex:1'>💸 Pagar parcela</button>"+bMas;
+  else if(vendido) principal = "<div style='flex:1'></div>"+bMas;
   else if(est.k==="parcelas")
     principal = "<button onclick='_pagarProximaArt(\""+idA+"\")' style='"+_btnMerc("var(--ac)","var(--sobre-color)")+";font-weight:800;flex:1'>💸 Pagar parcela</button>"+
                 "<button onclick='_abrirVentaArt("+idA+")' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>💵 Vender</button>"+bMas;
@@ -15596,11 +15642,18 @@ function _filaArticulo(a){
     principal = "<button onclick='_abrirVentaArt("+idA+")' style='"+_btnMerc("var(--ac)","var(--sobre-color)")+";font-weight:800;flex:1'>💵 Vender</button>"+
                 "<button onclick='_abrirGastoArt("+idA+")' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>➕ Gasto</button>"+bMas;
   var verPar = String((S._artParcelas||{}).id||"")===String(a.id);
+  // "Ver parcelas" sale en TODA compra en parcelas, vendida o no y pagada o
+  // no (ARREGLO 279): cuáles pagó, cuándo y desde qué cuenta es lo que le
+  // preguntan, y la factura sigue siendo suya después de vender.
+  var bVerPar = a.modoPago==="parcelas"
+    ? "<button onclick='S._artParcelas="+(verPar?"null":"{id:\""+idA+"\"}")+";R()' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>📅 "+(verPar?"Ocultar":"Ver")+" parcelas</button>"
+    : "";
   var opciones = vendido
-    ? "<button onclick='editarVentaArt("+idA+")' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>✏️ Editar precio</button>"+
+    ? bVerPar+
+      "<button onclick='editarVentaArt("+idA+")' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>✏️ Editar precio</button>"+
       "<button onclick='deshacerVentaArt("+idA+")' style='"+_btnMerc("var(--sup2)","var(--tx3)")+"'>↩️ Deshacer venta</button>"
     : (est.k==="parcelas" ? "<button onclick='_abrirGastoArt("+idA+")' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>➕ Gasto</button>" : "")+
-      (a.modoPago==="parcelas" ? "<button onclick='S._artParcelas="+(verPar?"null":"{id:\""+idA+"\"}")+";R()' style='"+_btnMerc("var(--sup2)","var(--tx2)")+"'>📅 "+(verPar?"Ocultar":"Ver")+" parcelas</button>" : "")+
+      bVerPar+
       "<button onclick='borrarArticulo("+idA+")' style='"+_btnMerc("var(--sup2)","var(--mal)")+"'>🗑️ Borrar</button>";
   var botones =
     "<div style='display:flex;gap:6px;padding:10px 13px 11px'>"+principal+"</div>"+
