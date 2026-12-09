@@ -7613,3 +7613,44 @@ traspasa 30 y 25. 24 pestañas, 0 errores; 12 pruebas negativas, 12 cazadas.
 
 **Lo que NO repara:** las ventas del 08 y 09/12 ya guardadas sin cuenta, ni los
 saldos que se cuadraron a mano. Eso se queda como está.
+
+---
+
+## El sueldo se aparta solo si sobra de verdad (ARREGLO 283)
+
+Sus palabras del 09/12: MI SUELDO BINANCE enseñaba **34,68 USDT que no existían**
+en ningún banco: saldo escrito a mano, sin un movimiento real desde el 02/11.
+El sueldo del 30 % es un **cálculo** sobre la utilidad; que la empresa tenga ese
+dinero de sobra es otra cosa, y "Apartar" dejaba el traspaso apuntado aunque el
+banco no hubiera movido nada.
+
+```
+sobra   = tienes − (deberías − sueldo)  =  diferencia de la conciliación + sueldo
+apartar = lo menor de (sueldo sin apartar, sobra), nunca negativo
+```
+
+La diferencia ya resta el sueldo en los dos lados (ARREGLO 105), por eso se le
+suma una vez. Conciliación cuadrada → sobra el sueldo entero; si a la empresa le
+faltan más que el sueldo, no sobra nada y se dice cuánto falta. Sin apertura no
+se sabe y no se deja apartar.
+
+- **`_sobranteSueldo()` es UN sitio**: lo leen la tarjeta de Balance/Inventario,
+  la de Egresos → Personal, el botón y el guardado.
+- **La regla vive en `saveTraspaso`** (`_frenoApartarSueldo`): cualquier traspaso
+  de una cuenta de la empresa a la del sueldo, salga del botón o escrito a mano.
+  Antes de mover saldos: no más de lo que sobra, no más de lo que tiene el
+  origen, y **"¿Ya moviste este dinero en tu banco/Binance?"** — con un no, no
+  se guarda nada.
+- **Apartar no mueve la diferencia**: baja `tienes` y `deberías` igual y baja el
+  sueldo pendiente, así que lo que se puede apartar baja exactamente lo apartado.
+  Medido: sobra 50 → aparta 50 → diferencia igual, sueldo pendiente 80 → 30,
+  puede 0.
+- **La cuenta del sueldo se busca por nombre** (`/sueldo/i`, `_ctaDestinoSueldo`)
+  entre las 💜 en USDT; sin ninguna, la primera, como antes.
+- **Su saldo no se escribe a mano** (`updateCuentaSaldo` lo rechaza,
+  Configuración lo enseña con 🔒) **ni lo pisa el inventario**
+  (`sincronizarSaldosUsdt` la salta). Lo mueven los traspasos y los gastos
+  personales. La marca `manual_override` vieja no se borra: deja de contar.
+- **Lo que no cambia**: cómo se calcula el sueldo, el capital, la conciliación,
+  los meses cerrados y lo ya guardado. "Apartado" sigue sumando todas las
+  cuentas 💜, como desde el ARREGLO 105.
