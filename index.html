@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261209_v365";
+var APP_VERSION = "20261209_v366";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -5046,6 +5046,9 @@ function _saldoSegunInventario(c){
 }
 function _saldoAManoInfo(c){
   if(!c || !c.manual_override) return null;
+  // ARREGLO 283: la cuenta del sueldo ya no es "a mano" aunque conserve la
+  // marca vieja: su saldo no se puede escribir y lo mueven los traspasos.
+  if(_esCtaSueldo(c)) return null;
   var seg=_saldoSegunInventario(c);
   var act=parseFloat(c.saldo)||0;
   return {actual:Math.round(act*100)/100, segunInv:seg,
@@ -6369,10 +6372,14 @@ function _htmlBloqueSueldo(yaDescontado, enCuentas){
   // Se calla sola cuando no falta nada. Un bloque permanente que no dice nada
   // es lo que enseña a no mirar la pantalla (ARREGLO 101).
   if(!s || s.falta<=0.005) return "";
+  // ARREGLO 283: el número grande es lo que se PUEDE apartar —lo que sobra de
+  // verdad, con el sueldo de tope—, no el sueldo calculado. Sin sobrante no
+  // hay botón: apartar un dinero que no está es lo que dejó 34,68 de mentira.
+  var so=_sobranteSueldo();
   var abierto=!!S._sueldoDet;
   var dest=_ctaDestinoSueldo();
   var ctas=_ctasOrigenSueldo();
-  var btn = (dest && ctas.length)
+  var btn = (dest && ctas.length && so.puede>0.005)
     ? "<button type='button' onclick='irAApartarSueldo(document.getElementById(\"ap-sueldo-bal\").value)' "+
       "style='background:var(--rol-ee);color:var(--sobre-color);border:none;padding:9px 13px;border-radius:8px;"+
       "font-size:12px;font-weight:800;cursor:pointer;font-family:inherit;white-space:nowrap'>📤 Apartar</button>"
@@ -6380,9 +6387,9 @@ function _htmlBloqueSueldo(yaDescontado, enCuentas){
   var h="<div style='background:var(--mo6-d);border:1.5px solid var(--mo5-a);border-radius:11px;padding:10px 12px'>"+
     "<div style='display:flex;align-items:center;gap:10px;flex-wrap:wrap'>"+
       "<div style='flex:1;min-width:140px;font-size:12px;line-height:1.5'>"+
-        "<b style='color:var(--tx2)'>💜 Tu sueldo</b> "+
-        "<b style='font-size:16px;color:var(--avi-tx2)'>$"+f2(s.falta)+"</b>"+
-        "<div style='font-size:10.5px;color:var(--tx4);line-height:1.6'>"+
+        "<b style='color:var(--tx2)'>💜 Para apartar</b> "+
+        "<b style='font-size:16px;color:var(--avi-tx2)'>$"+f2(so.puede)+"</b>"+
+        "<div style='font-size:10.5px;color:var(--tx4);line-height:1.6'>"+_lineaSobraSueldo(so)+"<br>"+
           // ARREGLO 141 · maqueta 3, la que eligio ella el 15/10. Sus palabras:
           // "en apartar mi sueldo debe de salir de una cuenta empresa a mi
           // cuenta sueldo".
@@ -6418,6 +6425,22 @@ function _htmlBloqueSueldo(yaDescontado, enCuentas){
 // el enlace cambiaba de nombre solo. Lo cazo pulsarlo en Chromium — ninguna
 // guardia de texto lo habria visto, porque las dos cadenas eran correctas
 // cada una por su lado (ARREGLO 121).
+// ARREGLO 283: la línea que explica el número grande, y las dos filas del
+// detalle. Salen de _sobranteSueldo(), la misma cuenta que usa el guardado.
+function _lineaSobraSueldo(so){
+  if(!so.ok) return "<span style='color:var(--am3-g)'>Sin apertura no se sabe qué sobra</span>";
+  if(so.sobra<=0.005)
+    return "tu sueldo $"+f2(so.sueldo)+" · <span style='color:var(--mal)'>no sobra"+
+           (so.faltaEmpresa>0.005?": faltan $"+f2(so.faltaEmpresa):"")+"</span>";
+  return "tu sueldo $"+f2(so.sueldo)+" · sobra de verdad $"+f2(so.sobra);
+}
+function _filasSobraSueldo(fila){
+  var so=_sobranteSueldo();
+  if(!so.ok) return "<div style='color:var(--am3-g);font-size:10.5px'>Sin apertura de la conciliación no se puede saber qué sobra, y no se deja apartar.</div>";
+  return (so.sobra>=0 ? fila("Sobra de verdad en la empresa", so.sobra)
+                      : fila("A la empresa le faltan", so.faltaEmpresa, "var(--mal)"))+
+         fila("Puedes apartar", so.puede, "var(--avi-tx2)", true);
+}
 function _rotDetalleSueldo(abierto){
   if(abierto) return "ocultar \u25b4";
   return (_ctasOrigenSueldo().length && _ctaDestinoSueldo())
@@ -6499,7 +6522,8 @@ function _htmlDetalleSueldo(s,dest,ctas,yaDescontado,enCuentas){
       : "")+
     fila("Tuyo acumulado (gastable hoy)", s.acumulado)+
     fila("Apartado en tus cuentas 💜", s.apartado)+
-    fila("Te falta apartar", s.falta, "var(--avi-tx2)", true)+
+    fila("Tu sueldo sin apartar", s.falta)+
+    _filasSobraSueldo(fila)+
   "</div>";
   if(s.cuentas.length)
     h+="<div style='font-size:10.5px;color:var(--tx4);margin-top:7px;line-height:1.6'>"+
@@ -6514,13 +6538,16 @@ function _htmlDetalleSueldo(s,dest,ctas,yaDescontado,enCuentas){
     h+="<div style='font-size:11px;color:var(--am3-g);margin-top:9px'>Para apartarlo necesitas una cuenta en USDT marcada como personal 💜. Créala en ⚙️ Configuración.</div>";
   else if(!ctas.length)
     h+="<div style='font-size:11px;color:var(--am3-g);margin-top:9px'>Ninguna cuenta USDT de la empresa tiene saldo de donde sacarlo.</div>";
+  // ARREGLO 283: sin sobrante no se ofrece de dónde sacarlo — no hay botón.
+  else if(!(_sobranteSueldo().puede>0.005))
+    h+="<div style='font-size:11px;color:var(--mal);margin-top:9px;line-height:1.5'>"+_escAud(_txtNoSobraSueldo(_sobranteSueldo())).replace(/\n+/g,"<br>")+"</div>";
   else
     h+="<div style='margin-top:9px'>"+
        "<div style='font-size:10.5px;color:var(--tx4);margin-bottom:4px'>Sale de:</div>"+
        "<select id='ap-sueldo-bal' onchange='_pintarRutaSueldo()' style='width:100%;padding:8px;border:1px solid var(--ln);border-radius:8px;font-size:12px;font-family:inherit;background:var(--sup);color:var(--tit)'>"+
          ctas.map(function(c){return "<option value='"+_jsAttr(String(c.id))+"'>"+_escAud(c.nombre)+" ($"+f2(parseFloat(c.saldo)||0)+")</option>";}).join("")+
        "</select>"+
-       "<div style='font-size:10.5px;color:var(--tx4);margin-top:6px;line-height:1.55'>Va a <b>"+_escAud(dest.nombre)+"</b>. El botón deja el traspaso escrito y lo confirmas tú en Traspasos.</div>"+
+       "<div style='font-size:10.5px;color:var(--tx4);margin-top:6px;line-height:1.55'>Va a <b>"+_escAud(dest.nombre)+"</b>. Muévelo primero en tu banco/Binance: el botón deja el traspaso escrito y al guardarlo te pregunta si ya lo moviste.</div>"+
        "</div>";
   return h;
 }
@@ -6547,10 +6574,65 @@ function _ctasOrigenSueldo(){
              c.moneda==="USDT" && (parseFloat(c.saldo)||0)>0.005;
     }).sort(function(a,b){ return (parseFloat(b.saldo)||0)-(parseFloat(a.saldo)||0); });
 }
+// ARREGLO 283: la cuenta del sueldo se busca POR NOMBRE ("MI SUELDO
+// BINANCE"), no por ser la primera 💜 en USDT. Con dos cuentas 💜 en USDT
+// (su Binance personal y la del sueldo) la primera de la lista decidia a cual
+// iba el sueldo, y eso cambia con el orden en que se crearon. Sin ninguna con
+// "sueldo" en el nombre, la primera 💜 en USDT, como antes.
 function _ctaDestinoSueldo(){
-  return (S.cuentas||[]).filter(function(c){
+  var per=(S.cuentas||[]).filter(function(c){
     return c.activa!==false && c.esPersonal && c.moneda==="USDT";
-  })[0] || null;
+  });
+  return per.filter(function(c){ return /sueldo/i.test(c.nombre||""); })[0] || per[0] || null;
+}
+function _esCtaSueldo(c){
+  var d=_ctaDestinoSueldo();
+  return !!(c && d && String(c.id)===String(d.id));
+}
+
+// ══════════════════════════════════════════════════════════════════════
+// ARREGLO 283 · lo que SOBRA de verdad para apartar el sueldo
+// ══════════════════════════════════════════════════════════════════════
+// Sus palabras del 09/12: "MI SUELDO BINANCE mostraba 34,68 USDT que no
+// existían en ninguna cuenta real… a mí nunca me sobra ese dinero en los
+// bancos". El sueldo del 30 % es un CÁLCULO sobre la utilidad; que la empresa
+// tenga ese dinero de sobra es otra cosa, y la app daba por hecho lo primero.
+// Con el botón de apartar dejaba un traspaso escrito aunque en el banco no se
+// hubiera movido nada, y la cuenta del sueldo enseñaba un saldo que no existía.
+//
+// Lo que sobra de verdad es lo que hay en la empresa MENOS lo que debería
+// haber sin su sueldo:
+//
+//     sobra = tienes − (deberías − sueldo)  =  diferencia + sueldo
+//
+// La diferencia es la de la conciliación (tienes − deberías), que ya resta el
+// sueldo pendiente en los DOS lados (ARREGLO 105), así que no depende de él:
+// por eso se le suma una vez. Si la conciliación cuadra, sobra el sueldo
+// entero; si a la empresa le faltan 30, sobran 30 menos; si le faltan más que
+// el sueldo, no sobra nada y se dice cuánto falta.
+//
+// Y se aparta lo MENOR de las dos cosas: no más que el sueldo que le toca, ni
+// más de lo que de verdad sobra. Apartar mueve los dos números igual (el
+// traspaso baja `tienes` y `deberías` a la vez y baja lo que falta apartar),
+// así que después de apartar X, lo que se puede apartar baja exactamente X.
+//
+// Un solo sitio, que leen las tres tarjetas y saveTraspaso: calculado aparte,
+// la tarjeta dejaría apartar un número y el guardado frenaría otro.
+function _sobranteSueldo(){
+  var r2v=function(n){return Math.round(n*100)/100;};
+  var s=null;
+  try{ s=sueldoApartado(); }catch(e){ s=null; }
+  var r={sueldo:s?s.falta:0, ok:false, sobra:null, puede:0, faltaEmpresa:0, s:s};
+  var co=null;
+  try{ co=conciliacionCapital(); }catch(e){ co=null; }
+  // Sin apertura no hay "deberías tener", así que no se puede saber qué sobra.
+  // No se inventa: no se deja apartar y se dice por qué.
+  if(!s || !co || !co.configurada || typeof co.diferencia!=="number" || !isFinite(co.diferencia)) return r;
+  r.ok=true;
+  r.sobra=r2v(co.diferencia+s.falta);
+  r.puede=r2v(Math.max(0, Math.min(s.falta, r.sobra)));
+  r.faltaEmpresa=r.sobra<0 ? r2v(-r.sobra) : 0;
+  return r;
 }
 
 // El boton de la tarjeta de Egresos. No hace el traspaso: lo deja ESCRITO en
@@ -6558,9 +6640,11 @@ function _ctaDestinoSueldo(){
 // seria un segundo sitio donde cuadrar las cuentas — es lo mismo que el
 // ARREGLO 98 tuvo que deshacer con la comision en dos sitios.
 function irAApartarSueldo(cuentaOrigenId){
-  var s=sueldoApartado();
-  if(s.falta<=0.005){ alert("No te falta nada por apartar."); return; }
-  var destino=(S.cuentas||[]).filter(function(c){return c.activa!==false&&c.esPersonal&&c.moneda==="USDT";})[0];
+  // ARREGLO 283: el tope es lo que SOBRA de verdad, no el sueldo calculado.
+  var so=_sobranteSueldo();
+  if(!so.ok){ alert("No puedo saber cuánto sobra: falta fijar la apertura de la conciliación (Balance de Cuentas)."); return; }
+  if(so.puede<=0.005){ alert(_txtNoSobraSueldo(so)); return; }
+  var destino=_ctaDestinoSueldo();
   if(!destino){
     alert("No tienes ninguna cuenta 💜 personal en USDT donde apartarlo.\n\nCréala en ⚙️ Configuración y márcala como personal.");
     return;
@@ -6570,13 +6654,56 @@ function irAApartarSueldo(cuentaOrigenId){
   var hoy=new Date().toISOString().slice(0,10);
   // Si en esa cuenta no alcanza, se aparta lo que haya y se dice. Dejarla
   // teclear un monto que el traspaso va a rechazar es hacerle perder el viaje.
-  var monto=Math.min(s.falta, Math.round((parseFloat(origen.saldo)||0)*100)/100);
+  var monto=Math.min(so.puede, Math.round((parseFloat(origen.saldo)||0)*100)/100);
   if(monto<=0){ alert(origen.nombre+" no tiene saldo. Elige otra cuenta."); return; }
   S.nTraspaso={fecha:hoy, cuentaOrigen:origen.id, cuentaDestino:destino.id,
                monto:String(monto), montoDestino:"", nota:"Apartar sueldo acumulado"};
   st("traspasos");
-  if(monto<s.falta-0.005)
-    setTimeout(function(){ alert("En "+origen.nombre+" solo hay $"+f2(monto)+", así que se aparta eso. Te quedarían $"+f2(Math.round((s.falta-monto)*100)/100)+" por apartar."); },120);
+  setTimeout(function(){
+    alert("Dejé el traspaso escrito: "+f2(monto)+" USDT de "+origen.nombre+" a "+destino.nombre+".\n\n"+
+      "Muévelo primero en tu banco/Binance. Al guardarlo te voy a preguntar si ya lo moviste, y si no, no se guarda."+
+      (monto<so.puede-0.005?"\n\nEn "+origen.nombre+" solo hay $"+f2(monto)+"; te quedarían $"+f2(Math.round((so.puede-monto)*100)/100)+" para apartar.":""));
+  },120);
+}
+// ARREGLO 283: lo que se dice cuando no sobra nada, escrito una vez. Lo leen
+// el botón y el guardado del traspaso.
+function _txtNoSobraSueldo(so){
+  if(!so||!so.ok) return "No puedo saber cuánto sobra: falta fijar la apertura de la conciliación.";
+  if(so.sueldo<=0.005) return "No tienes sueldo pendiente de apartar.";
+  return "No sobra nada para apartar.\n\nTu sueldo pendiente es $"+f2(so.sueldo)+", pero a la empresa "+
+    (so.faltaEmpresa>0.005 ? "le faltan $"+f2(so.faltaEmpresa)+" para lo que debería tener."
+                           : "no le sobra ese dinero en las cuentas.");
+}
+
+// ARREGLO 283: un traspaso de una cuenta de la empresa a la cuenta del sueldo
+// ES apartar el sueldo, salga del botón o se escriba a mano en Traspasos. Por
+// eso la regla vive en el guardado y no en el botón: con ella sólo en el botón,
+// escribirlo a mano se la saltaba.
+//
+// Dos frenos y una pregunta, en este orden:
+//   1. no más de lo que sobra de verdad (_sobranteSueldo().puede);
+//   2. no más de lo que tiene la cuenta de origen (eso ya lo frenaba
+//      saveTraspaso para todos);
+//   3. "¿Ya moviste este dinero en tu banco/Binance?" — si dice que no, no se
+//      guarda NADA. Un traspaso que la app apunta y el banco no hizo es justo
+//      lo que dejó 34,68 USDT que no existían.
+// Devuelve true si se puede guardar.
+function _frenoApartarSueldo(cO, cD, montoDest){
+  if(!cO || !cD || cO.esPersonal || !_esCtaSueldo(cD)) return true;
+  var so=_sobranteSueldo();
+  var u=montoDest;
+  if(cD.moneda!=="USDT" && cD.moneda!=="USD"){
+    var t=getRateToUsdt(cD.moneda); u=(t&&t>0)?montoDest/t:NaN;
+  }
+  if(!so.ok || so.puede<=0.005){ alert(_txtNoSobraSueldo(so)); return false; }
+  if(!isFinite(u) || u>so.puede+0.005){
+    alert("No puedes apartar más de lo que sobra de verdad.\n\nSobran para apartar: $"+f2(so.puede)+
+          (isFinite(u)?"\nIntentas apartar: $"+f2(u):""));
+    return false;
+  }
+  return confirm("¿Ya moviste este dinero en tu banco/Binance?\n\n"+
+    f2(montoDest)+" "+cD.moneda+" de "+cO.nombre+" a "+cD.nombre+".\n\n"+
+    "Si todavía no lo moviste, pulsa Cancelar: no se guarda nada.");
 }
 
 // ══════════════════════════════════════════════════════════════════════
@@ -9115,6 +9242,9 @@ function saveTraspaso(){
     // ganancia de la operación, usa Egresos → Ganancia Extra con el
     // monto que corresponda en la moneda que prefieras.
   }
+  // ARREGLO 283: si esto aparta el sueldo, pasa por su freno y su pregunta
+  // ANTES de mover ningún saldo.
+  if(!_frenoApartarSueldo(cO, cD, montoDest)) return;
   // Execute transfer
   cO.saldo=Math.round((cO.saldo-monto)*10000)/10000;
   cD.saldo=Math.round((cD.saldo+montoDest)*10000)/10000;
@@ -9563,7 +9693,10 @@ function rBalancePlus(){
         "<td style='text-align:center'>"+ic+" "+c.moneda+"</td>"+
         "<td style='text-align:right;font-size:14px;font-weight:700;color:var(--ok)'>"+f2(parseFloat(c.saldo)||0)+"</td>"+
         "<td style='text-align:right;background:var(--avi-sup2);font-weight:700;color:var(--info)'>"+(usdt!==null?"≈ "+f2(usdt)+" USDT":"<span style='color:var(--tx4);font-size:10px'>sin tasa</span>")+"</td>"+
-        "<td><input type='text' inputmode='decimal' value='"+_comaCab((parseFloat(c.saldo)||0))+"' step='0.01' onchange='updateCuentaSaldo(\""+c.id+"\",_num(this))' style='width:100px;font-size:12px;text-align:right;padding:4px 7px;border:1px solid var(--ln);border-radius:6px'></td>"+
+        // ARREGLO 283: la del sueldo se enseña y no se teclea.
+        (_esCtaSueldo(c)
+          ? "<td style='text-align:right;font-size:12px' title='Sale de los traspasos y gastos personales'>"+f2(parseFloat(c.saldo)||0)+" <span style='font-size:10.5px;color:var(--tx4)'>🔒</span></td>"
+          : "<td><input type='text' inputmode='decimal' value='"+_comaCab((parseFloat(c.saldo)||0))+"' step='0.01' onchange='updateCuentaSaldo(\""+c.id+"\",_num(this))' style='width:100px;font-size:12px;text-align:right;padding:4px 7px;border:1px solid var(--ln);border-radius:6px'></td>")+
         "<td><button class='del-btn' onclick='deleteCuenta(\""+c.id+"\")'>🗑️</button></td>"+
       "</tr>";
     }).join("");
@@ -9661,6 +9794,16 @@ function updateCuentaSaldo(id, val){
   // se queda vacío, o el navegador rechaza lo tecleado —pasa al escribir
   // 198.619,90 en un campo numérico—, el saldo se ponía en CERO sin avisar. De
   // los 106 ajustes manuales guardados, 27 dejaron una cuenta en 0.
+  // ARREGLO 283: el saldo de la cuenta del sueldo NO se escribe a mano. Sale
+  // sólo de los traspasos que entran y salen y de los gastos personales que se
+  // pagan desde ella. Escrito a mano se quedó en 34,68 USDT que no existían en
+  // ningún banco, y nada lo movía porque nada lo explicaba.
+  if(_esCtaSueldo(c)){
+    alert("El saldo de \""+c.nombre+"\" no se escribe a mano.\n\n"+
+          "Sale solo de los traspasos (apartar el sueldo) y de los gastos personales que pagues desde ella. "+
+          "Si no cuadra con Binance, registra el traspaso o el gasto que falta.");
+    R(); return;
+  }
   var v=_leerNumero(val,c.moneda);
   if(isNaN(v)){ alert("No entendí \""+val+"\" como un número.\n\n\""+c.nombre+"\" se queda como está."); R(); return; }
   var antes=parseFloat(c.saldo)||0;
@@ -26896,6 +27039,10 @@ function sincronizarSaldosUsdt(){
   S.cuentas.forEach(function(c){
     if(c.moneda !== "USDT") return;
     if(c.manual_override)  return; // respeta edición manual
+    // ARREGLO 283: la cuenta del sueldo tampoco sigue al inventario. Su saldo
+    // lo mueven los traspasos y los gastos personales, uno por uno; sacarlo de
+    // las compras y ventas de USDT de esa cuenta lo pisaría con otro número.
+    if(_esCtaSueldo(c)) return;
     if(saldosPorCuenta[c.id] !== undefined){
       c.saldo = Math.round(saldosPorCuenta[c.id]*100)/100;
     }
@@ -41697,7 +41844,7 @@ function rEgresos(){
           fila("Tuyo acumulado (gastable hoy)", sa.acumulado)+
           fila("Apartado en tus cuentas 💜", sa.apartado)+
           (sa.falta>0.005
-            ? fila("Te falta apartar", sa.falta, "var(--avi-tx2)", true)
+            ? fila("Tu sueldo sin apartar", sa.falta)+_filasSobraSueldo(fila)
             : "<div style='color:var(--ok);font-weight:700;margin-top:3px'>✅ Está apartado — ese dinero ya está fuera de la empresa</div>")+
         "</div>"+
         listaPer+
@@ -41707,6 +41854,8 @@ function rEgresos(){
             ? "<div style='font-size:11px;color:var(--am3-g);margin-top:9px'>Para apartarlo necesitas una cuenta en USDT marcada como personal 💜. Créala en ⚙️ Configuración.</div>"
             : (!ctasEmp.length
               ? "<div style='font-size:11px;color:var(--am3-g);margin-top:9px'>No tienes ninguna cuenta USDT de la empresa de donde sacarlo.</div>"
+              : !(_sobranteSueldo().puede>0.005)
+              ? "<div style='font-size:11px;color:var(--mal);margin-top:9px;line-height:1.5'>"+_escAud(_txtNoSobraSueldo(_sobranteSueldo())).replace(/\n+/g,"<br>")+"</div>"
               : "<div style='display:flex;gap:7px;align-items:center;margin-top:10px;flex-wrap:wrap'>"+
                   "<select id='ap-sueldo-cta' style='flex:1;min-width:150px;padding:8px;border:1px solid var(--ln);border-radius:8px;font-size:12px;font-family:inherit'>"+
                     ctasEmp.map(function(c){return "<option value='"+_jsAttr(String(c.id))+"'>"+_escAud(c.nombre)+" ($"+f2(c.saldo)+")</option>";}).join("")+
@@ -41714,7 +41863,7 @@ function rEgresos(){
                   "<button type='button' onclick='irAApartarSueldo(document.getElementById(\"ap-sueldo-cta\").value)' style='background:var(--rol-ee);color:var(--sobre-color);border:none;padding:9px 14px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>📤 Apartar a "+_escAud(dest.nombre)+"</button>"+
                 "</div>"))
           :"")+
-        (sa.falta>0.005?"<div style='font-size:10.5px;color:var(--tx4);margin-top:8px;line-height:1.55'>Este dinero ya NO cuenta como capital de la empresa en ninguna pantalla. Lo que falta es sacarlo del banco: el botón deja el traspaso escrito y lo confirmas tú en Traspasos.</div>":"")+
+        (sa.falta>0.005?"<div style='font-size:10.5px;color:var(--tx4);margin-top:8px;line-height:1.55'>Se aparta solo lo que sobra de verdad. Muévelo primero en tu banco/Binance: el botón deja el traspaso escrito y al guardarlo te pregunta si ya lo moviste.</div>":"")+
       "</div>";
     })()+
     repUI+
