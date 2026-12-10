@@ -7654,3 +7654,45 @@ se sabe y no se deja apartar.
 - **Lo que no cambia**: cómo se calcula el sueldo, el capital, la conciliación,
   los meses cerrados y lo ya guardado. "Apartado" sigue sumando todas las
   cuentas 💜, como desde el ARREGLO 105.
+
+---
+
+## Plata de la empresa que se fue para ella: adelanto de sueldo (ARREGLO 284)
+
+Sus palabras del 10/12: *"no tenía previsto el pago de los 915 y lo saqué de
+SAIPA, pero no tengo plata personal aún para reponerlo, y no quiero que la
+empresa tenga ahí un dinero como préstamo que no sé si pueda pagar"* y *"puedo
+desbancar la empresa y quiero saber a dónde se fue el dinero"*.
+
+Un gasto **personal** pagado desde una cuenta de la **empresa** (cualquiera que
+no sea 💜) es un **adelanto de su sueldo**, no un préstamo: baja lo que la
+empresa le debe de sueldo y, si no alcanza, sale del sueldo del mes al cerrarlo.
+Nada que devolver a mano.
+
+**Antes** bajaba la cuenta y "deberías tener" (ARREGLO 96) pero el sueldo seguía
+entero: con 915,26 R$ pagados, la app la dejaba apartar los $300 completos —se
+los llevaba dos veces—. Y una cuota del apartamento personal se guardaba en
+`S.egresos` con `tipo:"personal"`: el huérfano del ARREGLO 153, que no contaba
+ninguna pantalla y la conciliación cantaba "te faltan" lo pagado.
+
+- **La regla vive en `_esAdelantoSueldo()`** (pagado, con cuenta, cuenta que
+  existe y no es 💜, fecha ≥ `_ADELANTO_DESDE` = 01/12/2026). La leen
+  `calcMesCompleto` (`egPerAdelanto`, resta en `disponiblePer`), el cierre
+  (`saldoPersonalAcumulado`) y la lista `_adelantosSueldo()`.
+- **La conciliación no se toca**: el gasto ya bajaba "deberías tener" por
+  `egPerPagPropio`. Lo que baja es el sueldo pendiente, en los dos lados.
+  Medido: la diferencia no se mueve, lo que se puede apartar baja exacto.
+- **Antes del 01/12 no**, y los meses cerrados no se tocan (ARREGLO 155).
+- **Pagar una cuota de un inmueble suyo la guarda en `S.egresos_personales`.**
+  Deshacer busca en las dos listas (las viejas siguen en la de la empresa, y el
+  botón del 153 las mueve).
+- **Se dice antes de confirmar**, al pagar la cuota y al guardar un gasto
+  personal desde una cuenta de la empresa.
+- **El control, `_htmlAdelantos()`**, en Balance de Cuentas y en Egresos →
+  Personal: cuánto se fue este mes (en su moneda y USDT), cómo queda el sueldo,
+  y la lista plegada por mes con fecha, motivo y cuenta. Desplegar no llama a
+  `R()`. "Gastado" de Personal suma los adelantos (`_cuentaContraSueldo`) para
+  que reste con "Disponible".
+
+**Lo que NO repara:** si la cuota ya se pagó antes de v367 sale el aviso
+amarillo del 153 en Egresos: pulsar **Mover a Gastos personales**.
