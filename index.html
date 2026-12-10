@@ -3782,7 +3782,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261209_v366";
+var APP_VERSION = "20261210_v367";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -5815,7 +5815,9 @@ function ejecutarCierreMes(mesKey, manual){
     // a lo que ya tenías acumulado de meses anteriores, menos lo que ya
     // gastaste este mes. Esto es lo que el próximo mes va a leer como su
     // punto de partida gastable.
-    saldoPersonalAcumulado: Math.round(((calc.saldoPersonalAcumuladoPrevio||0) - (calc.egPerPag||0) + (calc.repTotal||0) + (calc.sueldo||0))*100)/100
+    // ARREGLO 284: y menos lo que la empresa le adelantó. Sin esto, al cerrar
+    // el mes el adelanto desaparecería y el sueldo volvería a salir entero.
+    saldoPersonalAcumulado: Math.round(((calc.saldoPersonalAcumuladoPrevio||0) - (calc.egPerPag||0) - (calc.egPerAdelanto||0) + (calc.repTotal||0) + (calc.sueldo||0))*100)/100
   };
 
   // Guardar el cierre
@@ -6288,6 +6290,124 @@ function capitalRealTotal(){
 //
 // Un solo sitio lo calcula y tres pantallas lo leen. Si cada una sumara lo
 // suyo volveriamos al 34,27 arriba y 34,28 abajo.
+// ── ARREGLO 284 · plata de la empresa que se fue para ella: adelanto de sueldo ──
+// Sus palabras del 10/12: "no tenía previsto este mes el pago de los 915 y lo
+// saqué de SAIPA, pero no tengo plata personal aún para reponerlo, y no quiero
+// que la empresa tenga ahí un dinero como préstamo que no sé si pueda pagar".
+// Y después: "quiero llevar un control de esos pagos porque puedo desbancar la
+// empresa y quiero saber a dónde se fue el dinero".
+//
+// Un gasto PERSONAL pagado desde una cuenta de la EMPRESA (cualquiera que no
+// sea 💜) es un ADELANTO de su sueldo, no un préstamo: se descuenta solo de lo
+// que la empresa le debe de sueldo y, si no alcanza, del sueldo del mes al
+// cerrarlo. No hay nada que devolver a mano.
+//
+// Antes ese gasto bajaba la cuenta y "deberías tener" (ARREGLO 96), pero el
+// sueldo seguía entero: la app decía que la empresa le debía todo el sueldo
+// aunque ya le había pagado los 915, y apartándolo se los llevaba dos veces.
+//
+// La regla vive AQUÍ y la leen el cálculo del mes (calcMesCompleto), el cierre
+// y la lista de control. Escrita en cada sitio, un día la lista diría un total
+// y el sueldo descontaría otro (el 34,27 contra el 34,28).
+//
+// Desde el 01/12/2026: antes de este arreglo esos gastos no se descontaban, y
+// los meses cerrados no se tocan (ARREGLO 155). Llamarlos "adelanto" en la
+// lista sería decir algo que no pasó.
+var _ADELANTO_DESDE = "2026-12-01";
+function _esAdelantoSueldo(e){
+  if(!e || !e.pagada || !e.cuentaId) return false;
+  var c=(S.cuentas||[]).find(function(x){return String(x.id)===String(e.cuentaId);});
+  // Una cuenta que ya no existe no dice de quién era: no se adivina.
+  if(!c || c.esPersonal) return false;
+  // Y solo desde _ADELANTO_DESDE: la fecha va AQUÍ y no en la lista, para que
+  // el cálculo, la lista y el cierre no puedan discrepar en un mes viejo.
+  var iso=_isoDeD(e.d);
+  return !iso || iso>=_ADELANTO_DESDE;
+}
+// Los adelantos, de un mes o de todos desde _ADELANTO_DESDE, del más nuevo al
+// más viejo. Cada uno con lo que la lista enseña.
+function _adelantosSueldo(mesKey){
+  var lista=mesKey ? filterByMes(S.egresos_personales||[], mesKey) : (S.egresos_personales||[]);
+  return lista.filter(_esAdelantoSueldo).map(function(e){
+    var iso=_isoDeD(e.d);
+    var c=(S.cuentas||[]).find(function(x){return String(x.id)===String(e.cuentaId);})||{};
+    return {id:e.id, iso:iso, d:e.d, mot:e.mot||e.cat||"", cat:e.cat||"",
+            cuenta:c.nombre||"", mon:e.mon||c.moneda||"", monto:parseFloat(e.monto)||0,
+            usdt:parseFloat(e.usdt)||0, inm:!!e.fromInmueble};
+  }).sort(function(a,b){ return (b.iso||"").localeCompare(a.iso||""); });
+}
+// La fecha sale de _isoDeD(), la que ya usa el recálculo de comisiones: una
+// segunda con el mismo nombre la pisaría en silencio.
+// Lo que cuenta contra su sueldo: lo pagado sin cuenta (lo puso la empresa
+// sin saber de dónde) y los adelantos. Lo leen las pantallas de lo personal,
+// para que "Gastado" y "Disponible" se puedan restar a mano.
+function _cuentaContraSueldo(e){ return !!e && e.pagada && (!e.cuentaId || _esAdelantoSueldo(e)); }
+
+// ARREGLO 284 · el control: a dónde se fue la plata de la empresa. Sus
+// palabras: "quiero saber a dónde se fue el dinero". Se dibuja UNA vez y la
+// leen Balance de Cuentas y Egresos → Personal.
+//
+// Lo que se ve sin pedirlo: cuánto se fue este mes, en su moneda y en USDT, y
+// que sale de su sueldo. La lista, plegada: se mira cuando hace falta, y
+// desplegarla no llama a R() (ARREGLO 32) — cambia el display por su id.
+// Se calla cuando no hay ninguno: un bloque vacío permanente deja de leerse.
+function _htmlAdelantos(sufijo){
+  var mk=getMesKeyActual();
+  var todos=_adelantosSueldo(null);
+  if(!todos.length) return "";
+  var mes=todos.filter(function(a){ return a.iso && a.iso.slice(0,7)===mk; });
+  var nat={}, usd=0;
+  mes.forEach(function(a){ nat[a.mon]=(nat[a.mon]||0)+a.monto; usd+=a.usdt; });
+  usd=Math.round(usd*100)/100;
+  var natTxt=Object.keys(nat).map(function(m){ return _simMon(m)+" "+f2(nat[m]); }).join(" + ");
+  var calc=null; try{ calc=calcMesCompleto(mk); }catch(e){ calc=null; }
+  // Cómo queda su sueldo: sale de calcMesCompleto(), la misma cuenta que usa
+  // la tarjeta del sueldo. Calculado aquí aparte, los dos dirían otra cosa.
+  var pie="";
+  if(calc){
+    var disp=parseFloat(calc.disponiblePer)||0, esteMes=parseFloat(calc.sueldoAcumulando)||0;
+    if(disp>=-0.005) pie="Ya está descontado de tu sueldo: te queda <b>$"+f2(disp)+"</b> de meses cerrados.";
+    else {
+      var resto=Math.round((-disp-esteMes)*100)/100;
+      pie="<span style='color:var(--mal)'>Pasa tu sueldo acumulado en <b>$"+f2(-disp)+"</b>.</span> "+
+          "Se cubre con tu sueldo de este mes al cerrarlo (lleva $"+f2(esteMes)+")"+
+          (resto>0.005?"; <b>faltarían $"+f2(resto)+"</b>, que salen de los meses siguientes.":".");
+    }
+  }
+  var porMes={};
+  todos.forEach(function(a){ var k=(a.iso||"").slice(0,7)||"?"; (porMes[k]=porMes[k]||[]).push(a); });
+  var lista=Object.keys(porMes).sort().reverse().map(function(k){
+    var tot=porMes[k].reduce(function(x,a){return x+a.usdt;},0);
+    return "<div style='font-size:10.5px;font-weight:800;color:var(--tx3);margin:8px 0 3px'>"+
+        (k===mk?"Este mes":_escAud(k))+" · $"+f2(Math.round(tot*100)/100)+"</div>"+
+      porMes[k].map(function(a){
+        return "<div style='display:flex;justify-content:space-between;gap:8px;font-size:11px;padding:4px 0;border-bottom:1px solid var(--ln)'>"+
+          "<span style='color:var(--tx2)'>"+_escAud(a.d)+" · "+_escAud(a.mot)+
+            "<br><span style='color:var(--tx4)'>de "+_escAud(a.cuenta)+"</span></span>"+
+          "<b style='white-space:nowrap;color:var(--tx2)'>"+_simMon(a.mon)+" "+f2(a.monto)+
+            "<br><span style='font-weight:600;color:var(--tx4)'>$"+f2(a.usdt)+"</span></b></div>";
+      }).join("");
+  }).join("");
+  var id="adel-"+(sufijo||"x"), abierto=!!S._verAdel;
+  return "<div style='background:var(--sup);border:1.5px solid var(--avi-ln);border-radius:11px;padding:10px 12px'>"+
+    "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>🏢 Plata de la empresa para ti</b> "+
+      (mes.length?"<b style='font-size:15px;color:var(--avi-tx2)'>"+natTxt+"</b> <span style='color:var(--tx4)'>· $"+f2(usd)+"</span>"
+                 :"<span style='color:var(--tx4)'>· nada este mes</span>")+
+      "<div style='font-size:10.5px;color:var(--tx4);line-height:1.6'>Gastos tuyos pagados desde cuentas de la empresa. "+
+        "Son un <b>adelanto de tu sueldo</b>, no un préstamo. "+
+        "<span id='"+id+"-rot' onclick='_verAdelantos(\""+id+"\")' style='text-decoration:underline;cursor:pointer'>"+
+        (abierto?"ocultar \u25b4":"ver cada uno \u25be")+"</span></div>"+
+      (pie?"<div style='font-size:10.5px;color:var(--tx3);margin-top:3px'>"+pie+"</div>":"")+
+    "</div>"+
+    "<div id='"+id+"'"+(abierto?"":" style='display:none'")+">"+lista+"</div>"+
+  "</div>";
+}
+function _verAdelantos(id){
+  S._verAdel=!S._verAdel;
+  var n=document.getElementById(id); if(n) n.style.display=S._verAdel?"":"none";
+  var r=document.getElementById(id+"-rot"); if(r) r.textContent=S._verAdel?"ocultar \u25b4":"ver cada uno \u25be";
+}
+
 function sueldoApartado(){
   var r={acumulado:0, esteMes:0, apartado:0, falta:0, cuentas:[], sinTasa:[]};
   var calc=null;
@@ -14447,17 +14567,25 @@ function pagarCuotaInm(id){
   if(!confirm("Se descuentan "+_simMon(mon)+" "+f2(real)+" de \""+cuenta.nombre+"\"\n"+
      "Saldo ahora: "+f2(cuenta.saldo)+" → quedará "+f2((parseFloat(cuenta.saldo)||0)-real)+"\nFecha: "+ds(fin)+
      (Math.abs(real-(parseFloat(c.monto)||0))>=0.005?"\n\nEl calendario decía "+f2(c.monto)+": se apunta lo que pagaste.":"")+
+     // ARREGLO 284: un inmueble suyo pagado con plata de la empresa es un
+     // adelanto de su sueldo. Se dice ANTES de confirmar, no después.
+     (inm.tipo!=="empresa"&&!cuenta.esPersonal?"\n\n🏢 Es un gasto tuyo pagado con plata de la empresa: se apunta como ADELANTO DE TU SUELDO (no es un préstamo, no hay que devolverlo).":"")+
      "\n\n¿Confirmar?")) return;
   var usdt=mon==="USDT"?real:(function(){var r=getRateToUsdt(mon);return (r&&r>0)?(real/r):0;}());
   usdt=Math.round(usdt*100)/100;
   var egId="inmeg_"+_newUid();
   ajusteCuentaEgreso(cuenta.id,-real);
   descontarFIFOEgreso(mon,real,usdt,cuenta.id);
-  S.egresos=S.egresos||[];
-  S.egresos.push({id:egId,d:ds(fin),cat:_inmCategoria(inm),
+  // ARREGLO 284: un inmueble SUYO va a sus gastos personales, no a la lista
+  // de la empresa. Ahí se guardaba con tipo "personal" y no lo contaba ninguna
+  // pantalla — el huérfano del ARREGLO 153—, así que la conciliación decía
+  // "te faltan" lo pagado y el sueldo no se enteraba.
+  var _egInm={id:egId,d:ds(fin),cat:_inmCategoria(inm),
     mot:"["+inm.nombre+"] "+c.concepto,monto:real,usdt:usdt,mon:mon,
     tipo:(inm.tipo==="empresa"?"empresa":"personal"),pagada:true,locked:false,
-    cuentaId:cuenta.id,fromInmueble:inm.id,fromInmCuota:c.id});
+    cuentaId:cuenta.id,fromInmueble:inm.id,fromInmCuota:c.id};
+  if(_egInm.tipo==="personal"){ S.egresos_personales=S.egresos_personales||[]; S.egresos_personales.push(_egInm); }
+  else { S.egresos=S.egresos||[]; S.egresos.push(_egInm); }
   c.pagado=true; c.fechaPago=fin; c.montoPagado=real; c.egresoId=egId; c.cuentaId=cuenta.id;
   // ARREGLO 276: el grupo tiene su cuenta fija («sale de»). Pagar UNA vez desde
   // otra no la cambia; solo se apunta la primera vez, si no había ninguna.
@@ -14495,13 +14623,17 @@ function deshacerCuotaInm(id){
   var inm=_inmDe(c.inmId);
   if(!confirm("¿Deshacer el pago de \""+c.concepto+"\"?\n\n"+(c.egresoId?"Se borrará el egreso y el dinero volverá a la cuenta y al lote.":"No había egreso: solo se desmarca.")))return;
   if(c.egresoId){
-    var eg=(S.egresos||[]).find(function(e){return e.id===c.egresoId;});
-    if(eg){
+    // ARREGLO 284: el egreso puede estar en cualquiera de las dos listas —los
+    // de antes en la de la empresa, los nuevos y los movidos con el botón del
+    // 153 en la personal—. Se busca en las dos y se marca el borrado en la suya.
+    ["egresos","egresos_personales"].forEach(function(k){
+      var eg=(S[k]||[]).find(function(e){return e.id===c.egresoId;});
+      if(!eg) return;
       if(eg.cuentaId) ajusteCuentaEgreso(eg.cuentaId,+(parseFloat(eg.monto)||0));
       restaurarFIFOEgreso(eg.mon||(inm&&inm.moneda)||"BRL",eg.monto,eg.usdt,eg.cuentaId);
-    }
-    S.egresos=(S.egresos||[]).filter(function(e){return e.id!==c.egresoId;});
-    _marcarBorradoMerge("egresos",c.egresoId);
+      S[k]=(S[k]||[]).filter(function(e){return e.id!==c.egresoId;});
+      _marcarBorradoMerge(k,c.egresoId);
+    });
   }
   c.pagado=false; c.fechaPago=null; c.egresoId=null; c.montoPagado=null;
   saveData(); R();
@@ -16997,7 +17129,10 @@ function saveEg(){
     // Descontar de la cuenta bancaria si tiene cuenta seleccionada
     if(e.cuentaId){
       var c=(S.cuentas||[]).find(function(x){return x.id===e.cuentaId;});
-      if(c&&!confirm("Descontar "+f2(e.monto)+" "+mon+" de "+c.nombre+" (saldo: "+f2(c.saldo)+" quedaría: "+f2((parseFloat(c.saldo)||0)-e.monto)+"). ¿Confirmar?"))return;
+      if(c&&!confirm("Descontar "+f2(e.monto)+" "+mon+" de "+c.nombre+" (saldo: "+f2(c.saldo)+" quedaría: "+f2((parseFloat(c.saldo)||0)-e.monto)+")."+
+        // ARREGLO 284: se dice antes de confirmar.
+        (tipo==="personal"&&!c.esPersonal?"\n\n🏢 Es un gasto tuyo pagado con plata de la empresa: se apunta como ADELANTO DE TU SUELDO (no es un préstamo, no hay que devolverlo).":"")+
+        " ¿Confirmar?"))return;
       ajusteCuentaEgreso(e.cuentaId,-e.monto);
     } else {
       if(!confirm("Marcaste \"Ya pagado\" pero la cuenta está en \"— Efectivo —\".\n\nSe descontará del inventario (FIFO) pero NO de ningún banco.\n\nSi querías descontar de un banco, cancela y elige la cuenta antes de guardar.\n¿Continuar igual?"))return;
@@ -22567,6 +22702,8 @@ function rCapitalTotal(){
     // ARREGLO 141 · el sueldo con su boton, justo debajo del total del que ya
     // esta descontado. Se calla solo cuando no falta nada por apartar.
     (function(){var _b=_htmlBloqueSueldo(true, totalUsdt+_sueldoCab);return _b?"<div style='margin-bottom:12px'>"+_b+"</div>":"";}())+
+    // ARREGLO 284: a dónde se fue la plata de la empresa que fue para ella.
+    (function(){var _a=_htmlAdelantos("bal");return _a?"<div style='margin-bottom:12px'>"+_a+"</div>":"";}())+
     (S._showTasasPanel?panelTasas:"")+
   panelSalud+
   // ARREGLO 141: aqui iba "✏️ Solo lectura. Para agregar, editar o eliminar
@@ -29507,7 +29644,10 @@ function calcMesCompleto(mesKey, pctOverrides, recalcular){
     // (ya confirmado que no había nada real acumulado de antes).
     saldoPersonalAcumuladoPrevio = 0;
   }
-  var disponiblePer = r2(saldoPersonalAcumuladoPrevio - egPerPag + repTotal);
+  // ARREGLO 284: lo que la empresa le pagó de lo suyo este mes sale de su
+  // sueldo. Solo del mes abierto: un mes cerrado enseña lo guardado (155).
+  var egPerAdelanto = r2(_adelantosSueldo(mesKey).reduce(function(a,x){return a+x.usdt;},0));
+  var disponiblePer = r2(saldoPersonalAcumuladoPrevio - egPerPag - egPerAdelanto + repTotal);
   var sueldoAcumulando = sueldo; // se sumará al disponible recién cuando cierres este mes
 
   var _salida={
@@ -29541,7 +29681,7 @@ function calcMesCompleto(mesKey, pctOverrides, recalcular){
     egEmpPag:egEmpPag,egEmpPend:egEmpPend,
     utilidadEmpresa:utilidadEmpresa,
     sueldo:sueldo,pctSueldo:Math.round(pctSueldo*100),
-    egPerPag:egPerPag,egPerPagPropio:egPerPagPropio,repTotal:repTotal,disponiblePer:disponiblePer,
+    egPerPag:egPerPag,egPerPagPropio:egPerPagPropio,egPerAdelanto:egPerAdelanto,repTotal:repTotal,disponiblePer:disponiblePer,
     sueldoAcumulando:sueldoAcumulando,saldoPersonalAcumuladoPrevio:saldoPersonalAcumuladoPrevio,
     _diagAcum:{mesEncontrado:cierresAntPer.length?cierresAntPer[0].mesKey:null,sueldoGuardado:cierresAntPer.length?cierresAntPer[0].sueldo:null,campoExistia:cierresAntPer.length?(cierresAntPer[0].saldoPersonalAcumulado!==undefined&&cierresAntPer[0].saldoPersonalAcumulado!==null):null}
   };
@@ -31240,7 +31380,9 @@ function generarInformePDF(mesKey){
           var pag=egPerM.filter(function(e){return e.pagada;});
           var tot=Math.round(pag.reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0)*100)/100;
           return pag.length?fila2("Gastos personales del mes",usd(tot),null,
-            calc.egPerPag>0.009?"$"+f2l(calc.egPerPag)+" salieron de la empresa":"todos desde tus cuentas 💜, no tocan la empresa"):"";
+            // ARREGLO 284: lo que salió de la empresa son los dos: los sin
+            // cuenta y los adelantos pagados desde una cuenta de la empresa.
+            (calc.egPerPag+(calc.egPerAdelanto||0))>0.009?"$"+f2l(Math.round((calc.egPerPag+(calc.egPerAdelanto||0))*100)/100)+" salieron de la empresa":"todos desde tus cuentas 💜, no tocan la empresa"):"";
         })())));
 
     // ── HOJA 5 · EL CONTADOR ────────────────────────────────────────────
@@ -31495,6 +31637,9 @@ function rInformeCierre(){
       // esta resuelto; lo que queda es ruido en la pantalla que ella mira.
       (calc.repTotal>0?wrow("+ Reposiciones",calc.repTotal,"#0f6e3a"):"")+
       wrow("− Gastos personales pagados este mes",calc.egPerPag,"#c0392b")+
+      // ARREGLO 284: los adelantos bajan el disponible y van en su propia fila,
+      // o la resta de esta tabla no daría el total de abajo.
+      ((calc.egPerAdelanto||0)>0.009?wrow("− Adelantos de sueldo (pagados con plata de la empresa)",calc.egPerAdelanto,"#c0392b"):"")+
       // ARREGLO 57: lo pagado desde una cuenta PERSONAL no baja lo disponible
       // —es dinero suyo, no de la empresa— y eso es correcto, pero la pantalla
       // enseñaba "−$0,00" justo encima de una lista de $471,13 en gastos
@@ -31503,7 +31648,9 @@ function rInformeCierre(){
         // Y lo de al lado: todo lo que SALIO DE UNA CUENTA, sea 💜 o no. Es
         // justo el complemento de la lista de abajo, asi que entre las dos
         // tiene que estar cada gasto personal del mes una sola vez.
-        var desdePers=egPerM.filter(function(e){return e.pagada&&!!e.cuentaId;});
+        // ARREGLO 284: menos los adelantos, que SÍ bajan el disponible y ya
+        // tienen su fila arriba.
+        var desdePers=egPerM.filter(function(e){return e.pagada&&!!e.cuentaId&&!_esAdelantoSueldo(e);});
         var sumaPers=desdePers.reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0);
         if(sumaPers<=0.009) return "";
         return "<div style='padding:8px 12px;font-size:10.5px;color:#777;background:#FAFBFD;border-top:1px solid #f5f5f5'>Otros <b>$"+f2(sumaPers)+"</b> en "+desdePers.length+" gasto"+(desdePers.length!==1?"s":"")+" personal"+(desdePers.length!==1?"es":"")+" se pagaron desde una cuenta, así que ya bajaron ESA cuenta y no vuelven a bajar este disponible.</div>";
@@ -41563,7 +41710,8 @@ function rEgresos(){
   // ── Datos personales ──
   var epMes=filterByMes(S.egresos_personales||[],mesKey);
   var _cuentasPropiasIds=(S.cuentas||[]).filter(function(c){return c.esPersonal;}).map(function(c){return c.id;});
-  var epPag=epMes.filter(function(e){return e.pagada && !e.cuentaId;}).reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0);
+  // ARREGLO 284: con los adelantos, que también bajan el disponible.
+  var epPag=epMes.filter(_cuentaContraSueldo).reduce(function(a,e){return a+(parseFloat(e.usdt)||0);},0);
 
   // ── Sueldo — usa calcMesCompleto (la MISMA fuente que Cierre Mensual)
   // en vez de recalcular todo por separado; así este número y el de allá
@@ -41621,7 +41769,7 @@ function rEgresos(){
   // pagados desde Pensión de Abuela, Nubank Julio, etc. ya tienen su
   // propio conteo en su propia tarjeta, y no deben duplicarse aquí.
   var catPerMap={};
-  epMes.filter(function(e){return e.pagada && !e.cuentaId;}).forEach(function(e){var c=e.cat||"OTROS";catPerMap[c]=(catPerMap[c]||0)+(parseFloat(e.usdt)||0);});
+  epMes.filter(_cuentaContraSueldo).forEach(function(e){var c=e.cat||"OTROS";catPerMap[c]=(catPerMap[c]||0)+(parseFloat(e.usdt)||0);});
   var catPerSort=Object.keys(catPerMap).sort(function(a,b){return catPerMap[b]-catPerMap[a];});
   var PER_COLORS=["var(--rol-ee)","var(--mal)","var(--mo3)","var(--mo3-j4)","var(--rj3-j3)"];
 
@@ -41807,9 +41955,12 @@ function rEgresos(){
     "<div><div style='font-size:10.5px;color:var(--tx3);margin-bottom:2px'>Disponible hoy</div><div style='font-size:16px;font-weight:800;color:"+(dispPersonal>=0?"var(--ok-cl)":"var(--rj4)")+"'>$"+f2(dispPersonal)+"</div></div>"+
     "</div></div>"+
     "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px'>"+
-    "<div style='background:var(--mo6-d);border:1.5px solid var(--mo5-a);border-radius:12px;padding:12px;text-align:center'><div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:5px'>💸 Gastado</div><div style='font-size:18px;font-weight:800;color:var(--rol-ee)'>$"+f2(epPag)+"</div><div style='font-size:10.5px;color:var(--tx4)'>"+epMes.filter(function(e){return e.pagada && !e.cuentaId;}).length+" gastos</div></div>"+
+    "<div style='background:var(--mo6-d);border:1.5px solid var(--mo5-a);border-radius:12px;padding:12px;text-align:center'><div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:5px'>💸 Gastado</div><div style='font-size:18px;font-weight:800;color:var(--rol-ee)'>$"+f2(epPag)+"</div><div style='font-size:10.5px;color:var(--tx4)'>"+epMes.filter(_cuentaContraSueldo).length+" gastos</div></div>"+
     "<div style='background:"+(dispPersonal>=0?"var(--vd6-b)":"var(--rj6-j)")+";border:2px solid "+(dispPersonal>=0?"var(--vd5)":"var(--mal)")+";border-radius:12px;padding:12px;text-align:center'><div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:5px'>💵 Disponible</div><div style='font-size:18px;font-weight:800;color:"+(dispPersonal>=0?"var(--ok)":"var(--mal)")+"'>$"+f2(dispPersonal)+"</div></div>"+
     "</div>"+
+    // ARREGLO 284: la lista de lo que la empresa le pagó, aquí también: es la
+    // pestaña donde ella mira su plata. Sale de _htmlAdelantos(), un sitio.
+    (function(){var _a=_htmlAdelantos("per");return _a?"<div style='margin-bottom:14px'>"+_a+"</div>":"";}())+
     // ── ARREGLO 105 · ¿el sueldo esta apartado, o solo calculado? ──────────
     // Hasta aqui la pantalla decia cuanto le toca y nada mas. El dinero no se
     // movia de ninguna cuenta, asi que "no le sobraba". Esta tarjeta compara
@@ -42002,13 +42153,13 @@ function rMiGestion(){
   // Personales
   var epMes=filterByMes(S.egresos_personales,mesKey);
   var _cuentasPropiasIds2=(S.cuentas||[]).filter(function(c){return c.esPersonal;}).map(function(c){return c.id;});
-  var epPag=_calcMiGestion.egPerPag;
+  var epPag=Math.round(((_calcMiGestion.egPerPag||0)+(_calcMiGestion.egPerAdelanto||0))*100)/100;   // ARREGLO 284
   var dispPersonal=_calcMiGestion.disponiblePer;
   var _acumuladoPrevioMiGestion=_calcMiGestion.saldoPersonalAcumuladoPrevio;
   // Stats personal — solo lo que salió del sueldo (mismo criterio que
   // egPerPag), no todo lo pagado desde cuentas personales propias.
   var catPerMap={};
-  epMes.filter(function(e){return e.pagada && !e.cuentaId;}).forEach(function(e){var c=e.cat||"OTROS";catPerMap[c]=(catPerMap[c]||0)+(parseFloat(e.usdt)||0);});
+  epMes.filter(_cuentaContraSueldo).forEach(function(e){var c=e.cat||"OTROS";catPerMap[c]=(catPerMap[c]||0)+(parseFloat(e.usdt)||0);});
   var catPerSort=Object.keys(catPerMap).sort(function(a,b){return catPerMap[b]-catPerMap[a];});
   var PER_COLORS=["var(--rol-ee)","var(--mal)","var(--mo3)","var(--mo3-j4)","var(--rj3-j3)"];
   var mesLabel=getMesLabel(mesKey.split("-")[1],mesKey.split("-")[0]);

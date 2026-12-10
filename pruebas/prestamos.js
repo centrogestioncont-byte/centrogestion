@@ -50,7 +50,7 @@ function sacarConstante(nombre) {
   }
   throw new Error("la constante " + nombre + " no termina en ';'");
 }
-const CONSTANTES = ["_TARIFA_BANCO_VES", "_APROX_LS", "_COLCHON_DEF", "_SIN_APROX", "_UMBRAL_BS_DEF", "_SIN_BS", "_UMBRAL_BRL_DEF", "_SIN_BRL", "_RUTA_DE", "CG_BASE", "_PODA_CATS", "_MOTIVOS_AJUSTE", "_MERCADO", "_AVISO_UMBRAL", "_MERCADO_MONTO_DEF", "_VIZ_PLANO", "_VIZ", "_INM_GRUPOS", "_INM_AVISO_ROJO", "_INM_A_LA_VISTA", "_SIM_MON", "_INM_AVISO_DIAS", "_DIAS_NORMAL_BS", "_TASA_OP_FRESCA_MS",
+const CONSTANTES = ["_ADELANTO_DESDE", "_TARIFA_BANCO_VES", "_APROX_LS", "_COLCHON_DEF", "_SIN_APROX", "_UMBRAL_BS_DEF", "_SIN_BS", "_UMBRAL_BRL_DEF", "_SIN_BRL", "_RUTA_DE", "CG_BASE", "_PODA_CATS", "_MOTIVOS_AJUSTE", "_MERCADO", "_AVISO_UMBRAL", "_MERCADO_MONTO_DEF", "_VIZ_PLANO", "_VIZ", "_INM_GRUPOS", "_INM_AVISO_ROJO", "_INM_A_LA_VISTA", "_SIM_MON", "_INM_AVISO_DIAS", "_DIAS_NORMAL_BS", "_TASA_OP_FRESCA_MS",
                     "_BIN_COLS_C2C", "_BIN_COLS_TX", "_BIN_CONV_SEG", "MONEDAS_COMPRA", "MONEDAS_VENTA",
                     "MIN_DIAS_PRIMERA_CUOTA", "_MERGE_FIELDS", "_MERGE_ID_FIELD",
                     "_MERGE_OBJETOS", "_MERGE_BLOQUES", "_MERGE_HISTORIAL", "_RATE_LIMITS",
@@ -60,7 +60,7 @@ const CONSTANTES = ["_TARIFA_BANCO_VES", "_APROX_LS", "_COLCHON_DEF", "_SIN_APRO
                     "PERMISOS_APP", "PERMISOS_POR_ROL", "PERMISO_DE_TAB",
                     "_CONFIG_PROHIBIDO", "_ETIQUETA_ROL"];
 
-const NECESARIAS = ["_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFueraDeRango", "_refrescarMetodoTx", "_autoMetodoTxPronto", "_htmlMetodoElegido", "_quienSoy", "r4", "f2", "td", "ds", "cfgMora", "_diasIso", "detalleMora", "moraPendiente",
+const NECESARIAS = ["_esAdelantoSueldo", "_adelantosSueldo", "_cuentaContraSueldo", "_isoDeD", "getMesAnio", "filterByMes", "_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFueraDeRango", "_refrescarMetodoTx", "_autoMetodoTxPronto", "_htmlMetodoElegido", "_quienSoy", "r4", "f2", "td", "ds", "cfgMora", "_diasIso", "detalleMora", "moraPendiente",
                     "congelarMora", "_sumarMeses", "_isoDeFecha", "calcularAmortizacion",
                     "tasaAnualEfectiva", "_periodDaysDe", "perfilRiesgoCliente",
                     "puntoEquilibrio", "tasaSugerida", "_conDiaDelMes",
@@ -3595,7 +3595,9 @@ console.log("\nArreglo 64 · entrar con huella");
     //    $80,00 + $25,00, y las barras repartian 100% + 31% = 131%.
     ok(/var itemsCount=egPerM\.filter\(function\(e\)\{return e\.pagada&&!e\.cuentaId;\}\);/.test(cierre),
        "la lista de gastos personales lista exactamente lo que suma");
-    ok(/var desdePers=egPerM\.filter\(function\(e\)\{return e\.pagada&&!!e\.cuentaId;\}\);/.test(cierre),
+    // ARREGLO 284: menos los adelantos, que tienen su propia fila y sí bajan el disponible.
+    ok(/var desdePers=egPerM\.filter\(function\(e\)\{return e\.pagada&&!!e\.cuentaId&&!_esAdelantoSueldo\(e\);\}\);/.test(cierre) &&
+       /wrow\("− Adelantos de sueldo \(pagados con plata de la empresa\)",calc\.egPerAdelanto/.test(cierre),
        "y la linea de al lado, el complemento exacto: cada gasto una sola vez");
     ok(/var cuentanContraSueldo=pagPerList\.filter\(function\(e\)\{return !e\.cuentaId;\}\);/.test(cierre),
        "las barras de categoria se reparten sobre el mismo conjunto que su total");
@@ -11081,8 +11083,11 @@ console.log("\nARREGLO 134 · el apartamento y su cronograma");
   // ── Pagar REGISTRA LA OPERACION, no escribe el saldo ───────────────
   ok(/ajusteCuentaEgreso\(/.test(pag) && /descontarFIFOEgreso\(/.test(pag) && /S\.egresos\.push\(/.test(pag),
      "pagar crea un egreso, baja la cuenta y baja el lote FIFO");
+  // ARREGLO 284: el egreso puede estar en la lista de la empresa o en la
+  // personal, así que se recorren las DOS y se marca el borrado en la suya.
   ok(/restaurarFIFOEgreso\(/.test(sinComentarios(sacarFuncion("deshacerCuotaInm"))) &&
-     /_marcarBorradoMerge\("egresos"/.test(sinComentarios(sacarFuncion("deshacerCuotaInm"))),
+     /\["egresos","egresos_personales"\]\.forEach/.test(sinComentarios(sacarFuncion("deshacerCuotaInm"))) &&
+     /_marcarBorradoMerge\(k,c\.egresoId\)/.test(sinComentarios(sacarFuncion("deshacerCuotaInm"))),
      "y deshacer lo devuelve todo, borrando el egreso");
   // La del banco NO es un pago suyo: crear un egreso ahi seria inventarse una
   // salida de dinero que nunca ocurrio.
@@ -11504,6 +11509,52 @@ console.log("\nARREGLO 281 · un 0 en el ✏️ de «Este mes» quita la cuota")
      "borra por delCuotaInm(), sin una segunda manera de borrar");
   delete global.prompt; delete global.confirm; global.alert=_alertAntes;
   S.inmuebles=[]; S.inmCuotas=[];
+}
+
+console.log("\nARREGLO 284 · plata de la empresa para ella: adelanto de sueldo, no préstamo");
+{
+  const cu=S.cuentas, ep=S.egresos_personales;
+  S.cuentas=[{id:"emp",nombre:"SAIPA",moneda:"BRL",saldo:2000,activa:true},
+             {id:"per",nombre:"MI SUELDO",moneda:"USDT",saldo:10,activa:true,esPersonal:true}];
+  const E=function(id,cta,d,monto,usdt,pag){ return {id:id,cuentaId:cta,d:d,monto:monto,usdt:usdt,mon:"BRL",pagada:pag!==false,tipo:"personal",mot:"m"+id}; };
+  const e1=E(1,"emp","10/12/26",915.26,150), e2=E(2,"per","10/12/26",50,8), e3=E(3,"","10/12/26",30,5),
+        e4=E(4,"emp","10/12/26",70,11,false), e5=E(5,"emp","20/11/26",60,10), e6=E(6,"zz","10/12/26",40,7);
+  S.egresos_personales=[e1,e2,e3,e4,e5,e6];
+  ok(F._esAdelantoSueldo(e1), "un gasto tuyo pagado desde una cuenta de la empresa es un adelanto");
+  ok(!F._esAdelantoSueldo(e2) && !F._esAdelantoSueldo(e3),
+     "desde una cuenta 💜, o sin cuenta, no lo es (lo sin cuenta ya contaba por su lado)");
+  ok(!F._esAdelantoSueldo(e4), "un gasto pendiente no se adelantó todavía");
+  ok(!F._esAdelantoSueldo(e5), "antes del 01/12/2026 no: esos meses no lo descontaron y no se reescriben");
+  ok(!F._esAdelantoSueldo(e6), "una cuenta que ya no existe no dice de quién era: no se adivina");
+  const a=F._adelantosSueldo("2026-12");
+  ok(a.length===1 && a[0].monto===915.26 && a[0].cuenta==="SAIPA" && a[0].usdt===150,
+     "la lista del mes dice cuánto, de qué cuenta y en USDT");
+  ok(F._adelantosSueldo(null).length===1, "y la de todos los meses no mete lo de antes del corte");
+  ok(F._cuentaContraSueldo(e1) && F._cuentaContraSueldo(e3) && !F._cuentaContraSueldo(e2),
+     "cuentan contra el sueldo los sin cuenta y los adelantos; los 💜 no");
+  S.cuentas=cu; S.egresos_personales=ep;
+
+  const calc=sinComentarios(sacarFuncion("calcMesCompleto"));
+  ok(/var egPerAdelanto = r2\(_adelantosSueldo\(mesKey\)\.reduce/.test(calc) &&
+     /var disponiblePer = r2\(saldoPersonalAcumuladoPrevio - egPerPag - egPerAdelanto \+ repTotal\)/.test(calc) &&
+     /egPerAdelanto:egPerAdelanto/.test(calc),
+     "el disponible de su sueldo resta los adelantos, sacados de la misma lista");
+  ok(/- \(calc\.egPerAdelanto\|\|0\) \+ \(calc\.repTotal/.test(HTML),
+     "y al cerrar el mes también: si no, el adelanto desaparecería y el sueldo saldría entero");
+  ok(!/egPerAdelanto/.test(sinComentarios(sacarFuncion("_acumuladosMes"))),
+     "la conciliación sigue igual: el gasto ya bajaba 'deberías tener' por egPerPagPropio (ARREGLO 96)");
+  const pag=sinComentarios(sacarFuncion("pagarCuotaInm"));
+  ok(/if\(_egInm\.tipo==="personal"\)\{ S\.egresos_personales=S\.egresos_personales\|\|\[\]; S\.egresos_personales\.push\(_egInm\); \}/.test(pag) &&
+     /else \{ S\.egresos=S\.egresos\|\|\[\]; S\.egresos\.push\(_egInm\); \}/.test(pag),
+     "pagar una cuota de un inmueble tuyo la guarda en tus gastos personales, no en la lista de la empresa");
+  ok(/ADELANTO DE TU SUELDO/.test(pag) && /ADELANTO DE TU SUELDO/.test(sinComentarios(sacarFuncion("saveEg"))),
+     "y se dice ANTES de confirmar, al pagar la cuota y al guardar un gasto personal");
+  const ha=sinComentarios(sacarFuncion("_htmlAdelantos")), va=sinComentarios(sacarFuncion("_verAdelantos"));
+  ok(/_adelantosSueldo\(null\)/.test(ha) && /calcMesCompleto\(mk\)/.test(ha),
+     "el control lee la misma lista y el mismo cálculo del sueldo");
+  ok((HTML.match(/_htmlAdelantos\("(bal|per)"\)/g)||[]).length===2,
+     "y sale en Balance de Cuentas y en Egresos → Personal");
+  ok(!/\bR\(\)/.test(va) && /style\.display/.test(va), "desplegar la lista no repinta (ARREGLO 32)");
 }
 
 // ══════════════════════════════════════════════════════════════════════
