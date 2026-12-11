@@ -15796,6 +15796,11 @@ console.log("\nARREGLO 272 · La foto mensual de egresos suma lo que dibuja y ap
   ok(/html2canvas\(card,\{backgroundColor:null,scale:2,width:W,height:H/.test(ga),
      "pero se DIBUJA al doble: a escala 1 html2canvas pinta mal las sombras");
   ok(/scale:2/.test(sinC(sacarFuncion("generarFlyer"))), "y el de RemesasYA sigue al doble: se imprime");
+  // ARREGLO 271: el WhatsApp del negocio es (95) 98409-8171 (11/12). Salia
+  // +55 95 8409·8171, sin el 9: a ese numero no le llega nada. En un solo sitio.
+  ok(/var _FLY_WHATSAPP = "\+55 95 98409-8171";/.test(HTML) && HTML.indexOf("84098171") < 0 &&
+     /\+_FLY_WHATSAPP\+/.test(sinC(sacarFuncion("_htmlBandaFlyer"))),
+     "el flyer lleva el WhatsApp de verdad (+55 95 98409-8171), escrito una vez");
   ok(/^function generarFlyerApp\(dir\)/.test(sacarFuncion("generarFlyerApp")) && /x\.dir===dir/.test(ga),
      "una imagen por ruta (15/11: 'mejor rutas separadas')");
   const cpa = sinC(sacarFuncion("_htmlCamposFlyerApp"));
