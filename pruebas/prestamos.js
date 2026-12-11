@@ -14682,6 +14682,26 @@ console.log("\nARREGLO 203 · fuera la calculadora inversa del formulario de abo
      "elegir la temporada guarda y repinta solo el selector, sin R() (ARREGLO 32)");
   ok(/some\(function\(x\)\{ return x\.id===id; \}\)/.test(stf),
      "y solo admite temporadas que existen");
+  // ARREGLO 286: el color de la Navidad (rojo, verde, morado) para que una fila
+  // de imagenes en TikTok salga del mismo color que una de videos.
+  const tcol = (HTML.match(/var _COLORES_FLYER = \[[\s\S]*?\n\];/) || [""])[0];
+  const ncol = (tcol.match(/--[\w-]+/g) || []);
+  const colSinDecl = ncol.filter(function(n){ return !new RegExp(n + ":\\s*#").test(HTML); });
+  ok(/id:"rojo"/.test(tcol) && /id:"verde"/.test(tcol) && /id:"morado"/.test(tcol) &&
+     ncol.every(function(n){ return /^--fly-/.test(n); }) && colSinDecl.length === 0,
+     "hay rojo, verde y morado, solo con --fly-* declarados en :root", colSinDecl.join(","));
+  ok(/id:"rojo",[^}]*papel:"--fly-nav-papel",[^}]*banda:"--fly-nav-pino"/.test(tcol),
+     "el rojo es exactamente la Navidad de antes");
+  const tf = sinC(sacarFuncion("_temporadaFlyer"));
+  ok(/Object\.assign\(\{\}, t,/.test(tf) && !/\bt\.(papel|rayo|puntos|banda2?)\s*=/.test(tf) && /t\.id!=="navidad"/.test(tf),
+     "el color va en una COPIA y solo en Navidad: la tabla de temporadas no se toca");
+  const scf = sinC(sacarFuncion("_setColorFlyer"));
+  ok(/S\.config\.colorFlyer=id/.test(scf) && /saveData\(\)/.test(scf) && !/\bR\(\)/.test(scf) &&
+     /_COLORES_FLYER\.some\(function\(x\)\{ return x\.id===id; \}\)/.test(scf),
+     "elegir el color guarda en S.config, sin R() y solo colores que existen");
+  ok(/_htmlBotonesColor\(act\)/.test(sinC(sacarFuncion("_htmlBotonesTemporada"))) &&
+     /act!=="navidad"/.test(sinC(sacarFuncion("_htmlBotonesColor"))),
+     "los botones de color salen con el selector, solo en Navidad");
   const filas = sinC(sacarFuncion("_htmlFilasTasas")), exo = sinC(sacarFuncion("_htmlRutasExoticas"));
   ok(/_htmlSelectorTemporada\(\)\+"<button onclick='generarFlyer\(\)'/.test(filas) &&
      /_htmlSelectorTemporada\(\)\+[\s\S]{0,10}"<button onclick='generarMiniFlyer\(\)'/.test(exo),
@@ -15796,7 +15816,7 @@ console.log("\nARREGLO 272 · La foto mensual de egresos suma lo que dibuja y ap
   ok(/html2canvas\(card,\{backgroundColor:null,scale:2,width:W,height:H/.test(ga),
      "pero se DIBUJA al doble: a escala 1 html2canvas pinta mal las sombras");
   ok(/scale:2/.test(sinC(sacarFuncion("generarFlyer"))), "y el de RemesasYA sigue al doble: se imprime");
-  // ARREGLO 271: el WhatsApp del negocio es (95) 98409-8171 (11/12). Salia
+  // ARREGLO 285: el WhatsApp del negocio es (95) 98409-8171 (11/12). Salia
   // +55 95 8409·8171, sin el 9: a ese numero no le llega nada. En un solo sitio.
   ok(/var _FLY_WHATSAPP = "\+55 95 98409-8171";/.test(HTML) && HTML.indexOf("84098171") < 0 &&
      /\+_FLY_WHATSAPP\+/.test(sinC(sacarFuncion("_htmlBandaFlyer"))),
