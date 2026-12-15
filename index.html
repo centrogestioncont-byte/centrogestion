@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261215_v371";
+var APP_VERSION = "20261215_v372";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -24201,28 +24201,143 @@ function _conTiempo(prom, ms, msg){
     new Promise(function(_, rej){ t=setTimeout(function(){ var e=new Error(msg); e.ocrTiempo=true; rej(e); }, ms); })
   ]).then(function(v){ clearTimeout(t); return v; }, function(e){ clearTimeout(t); throw e; });
 }
-// La imagen se redibuja a PNG sobre blanco antes de leerla: así entran igual
-// una captura con transparencia y una foto. La usan los dos caminos.
-function _imagenAPng(file){
-  return new Promise(function(resolve,reject){
-    var img=new Image();
-    var url=URL.createObjectURL(file);
-    img.onload=function(){
+// ── ARREGLO 287 · el archivo tal cual primero; el lienzo, de respaldo ─────
+//
+// El 15/12, en su teléfono (Android 10), las cinco capturas salieron "no
+// encontré los USDT y la tasa", y la bitácora de una sola lo dijo: "imagen
+// normalizada, 78KB" y "texto recibido, longitud=0". 78 KB es EXACTAMENTE un
+// PNG de 1.080 × 2.400 de un solo color (medido en Chromium: blanco o negro,
+// 78 KB). O sea que su navegador dibujó el lienzo vacío —o no deja leerlo— y
+// a Tesseract le llegaba una hoja en blanco. Aquí, con las mismas imágenes,
+// el lienzo salía de 599 KB y se leían bien: el fallo es de su aparato y no se
+// ve desde fuera.
+//
+// Tesseract decodifica JPEG y PNG él solo, así que el archivo va TAL CUAL
+// primero. El redibujado (que existía para que una captura con transparencia
+// entrara sobre blanco) queda de respaldo, solo si lo primero sale vacío o
+// falla: así ningún aparato depende de su lienzo.
+//
+// Y una pista más, que salió al medir sus archivos: SUS CAPTURAS SON JPEG SIN
+// CERRAR. Las del 15/12 —y las que manda por aquí— acaban en ceros de relleno,
+// sin el marcador de fin (FF D9). Medido con su 1001078038.jpg: 294.370 bytes,
+// los mismos 287 KB de su bitácora. Un <img> de la PC las dibuja igual, pero
+// un decodificador estricto NO: createImageBitmap contesta "The source image
+// could not be decoded" y Tesseract "Error attempting to read image". Medido
+// en Chromium: poniéndole el fin detrás de los ceros, createImageBitmap la
+// decodifica entera (1.080 × 2.400). Es lo más probable que le pasa a su
+// Android, que dibuja el lienzo vacío. Por eso:
+//
+//   0 · un JPEG sin cerrar se cierra en una copia en memoria (su archivo no
+//       se toca) y esa copia es la que se dibuja;
+//   1 · un JPEG cerrado o un PNG va TAL CUAL a Tesseract: sin lienzo;
+//   2 · si no, se redibuja, primero con createImageBitmap (decodifica entero
+//       antes de dibujar) y si no con <img> + decode();
+//   3 · y un lienzo que sale de UN SOLO COLOR no se manda: es una hoja en
+//       blanco y Tesseract contestaría "vacío" como si la captura no dijera
+//       nada. Se dice qué pasó.
+//
+// Lo que NO se ha podido medir: que su Android la lea así. Aquí no hay un
+// Android. Por eso, además, no se depende de una sola forma de dibujarla y, si
+// todas salen en blanco, se dice con su nombre.
+//
+// Devuelve una copia CERRADA (con FF D9 detrás de todo, ceros incluidos: sin
+// los ceros no decodifica) o null si el archivo no es un JPEG sin cerrar.
+function _jpegCerrado(file){
+  return new Promise(function(resolve){
+    if(!file || typeof FileReader==='undefined'){ resolve(null); return; }
+    var fr=new FileReader();
+    fr.onload=function(){
       try{
-        var w=img.naturalWidth||img.width, h=img.naturalHeight||img.height;
-        var cv=document.createElement('canvas');
-        cv.width=w; cv.height=h;
-        var ctx=cv.getContext('2d');
-        ctx.fillStyle='#ffffff';
-        ctx.fillRect(0,0,w,h);
-        ctx.drawImage(img,0,0,w,h);
-        URL.revokeObjectURL(url);
-        resolve(cv.toDataURL('image/png'));
-      }catch(e){ URL.revokeObjectURL(url); reject(e); }
+        var b=new Uint8Array(fr.result), n=b.length;
+        if(n<4 || b[0]!==0xFF || b[1]!==0xD8){ resolve(null); return; }    // no es JPEG
+        while(n>2 && b[n-1]===0) n--;                                       // mirar detrás del relleno
+        if(b[n-2]===0xFF && b[n-1]===0xD9){ resolve(null); return; }        // ya cerrado
+        var out=new Uint8Array(b.length+2); out.set(b); out[b.length]=0xFF; out[b.length+1]=0xD9;
+        resolve(new Blob([out],{type:'image/jpeg'}));
+      }catch(e){ resolve(null); }
     };
-    img.onerror=function(){URL.revokeObjectURL(url);reject(new Error('No se pudo cargar la imagen en un elemento <img>.'));};
-    img.src=url;
+    fr.onerror=function(){ resolve(null); };
+    fr.readAsArrayBuffer(file);
   });
+}
+var _MSG_OCR_BLANCO="Tu navegador entrega esta imagen EN BLANCO al lector (probé dos formas de "+
+  "dibujarla). No es la captura: es el teléfono. Usa 📋 Pegar texto de Binance con esta.";
+async function _textoDeCaptura(worker, file, paso){
+  var MSG='La imagen tardó más de 90 segundos en leerse. Prueba con una captura más pequeña, o usa 📋 Pegar texto de Binance.';
+  var leer=async function(src){
+    var r=await _conTiempo(worker.recognize(src,{tessedit_pageseg_mode:'11'}), _OCR_LECTURA_MS, MSG);
+    return (r&&r.data&&r.data.text)||'';
+  };
+  var txt='';
+  var cerrado=await _jpegCerrado(file);
+  if(cerrado){
+    file=cerrado;
+    if(paso) paso('  JPEG sin cerrar (sin FF D9): se cierra en una copia y se redibuja');
+  } else {
+    try{
+      txt=await leer(file);
+      if(paso) paso('  el archivo tal cual: '+txt.length+' caracteres');
+    }catch(e){
+      if(e&&e.ocrTiempo) throw e;
+      if(paso) paso('  el archivo tal cual no se pudo leer: '+(e&&e.message||e));
+    }
+    if(txt.trim()) return txt;
+  }
+  var planos=0, modos=['bitmap','img'];
+  for(var i=0;i<modos.length;i++){
+    var d;
+    try{ d=await _imagenAPng(file, modos[i]); }
+    catch(e2){ if(paso) paso('  redibujada ('+modos[i]+'): '+(e2&&e2.message||e2)); continue; }
+    if(paso) paso('  redibujada ('+modos[i]+'): '+Math.round(d.url.length/1024)+'KB'+(d.plano?' · SALIÓ DE UN SOLO COLOR':''));
+    if(d.plano){ planos++; continue; }
+    txt=await leer(d.url);
+    if(paso) paso('  redibujada ('+modos[i]+'): '+txt.length+' caracteres');
+    if(txt.trim()) return txt;
+  }
+  if(planos===modos.length){ var eb=new Error(_MSG_OCR_BLANCO); eb.ocrTiempo=true; throw eb; }
+  return txt;
+}
+// ¿Un lienzo de un solo color? Se mira una rejilla pequeña: leer los 2,6 M de
+// píxeles enteros para esto sería lento en un teléfono.
+function _lienzoPlano(cv){
+  try{
+    var m=document.createElement('canvas'); m.width=36; m.height=80;
+    var x=m.getContext('2d'); x.drawImage(cv,0,0,36,80);
+    var d=x.getImageData(0,0,36,80).data, mn=255, mx=0;
+    for(var i=0;i<d.length;i+=4){ var v=(d[i]+d[i+1]+d[i+2])/3; if(v<mn) mn=v; if(v>mx) mx=v; }
+    return (mx-mn)<4;
+  }catch(e){ return false; }
+}
+// La imagen se redibuja a PNG sobre blanco (así entra igual una captura con
+// transparencia). Desde el ARREGLO 287 es el respaldo de _textoDeCaptura, con
+// dos formas de decodificar: createImageBitmap, o <img> esperando decode().
+async function _imagenAPng(file, modo){
+  var fuente=null, w=0, h=0, url=null;
+  if(modo!=='img' && typeof createImageBitmap==='function'){
+    fuente=await createImageBitmap(file); w=fuente.width; h=fuente.height;
+  } else {
+    url=URL.createObjectURL(file);
+    var img=new Image();
+    await new Promise(function(res, rej){
+      img.onload=res;
+      img.onerror=function(){ rej(new Error('No se pudo cargar la imagen en un elemento <img>.')); };
+      img.src=url;
+    });
+    if(img.decode){ try{ await img.decode(); }catch(e){} }
+    fuente=img; w=img.naturalWidth||img.width; h=img.naturalHeight||img.height;
+  }
+  try{
+    var cv=document.createElement('canvas');
+    cv.width=w; cv.height=h;
+    var ctx=cv.getContext('2d');
+    ctx.fillStyle='#ffffff';
+    ctx.fillRect(0,0,w,h);
+    ctx.drawImage(fuente,0,0,w,h);
+    return {url:cv.toDataURL('image/png'), plano:_lienzoPlano(cv)};
+  } finally {
+    if(url) URL.revokeObjectURL(url);
+    if(fuente && fuente.close) try{ fuente.close(); }catch(e){}
+  }
 }
 
 async function leerComprobanteOCR(input){
@@ -24282,26 +24397,11 @@ async function leerComprobanteOCR(input){
     }), _OCR_ARRANQUE_MS, _MSG_OCR_ARRANQUE);
     _paso('Paso 1/4: ✅ worker creado correctamente.');
 
-    _paso('Paso 2/4: normalizando la imagen (redibujando a PNG vía canvas)...');
-    var dataUrl = await _imagenAPng(file);
-    _paso('Paso 2/4: ✅ imagen normalizada, '+Math.round(dataUrl.length/1024)+'KB en base64 (PNG).');
-    // Mostrar la imagen procesada tal cual — para confirmar con los ojos que
-    // no se dañó/quedó en blanco en el proceso de normalización.
-    var boxPrev=document.getElementById('ocr-status-box');
-    if(boxPrev) boxPrev.innerHTML += "<div style='font-size:10.5px;color:var(--tx4c);margin-top:6px'>Imagen enviada a Tesseract (así se ve después de normalizar):</div><img src='"+dataUrl+"' style='max-width:100%;border:2px solid var(--ok-cl);border-radius:6px;margin-top:4px'>";
-
-    _paso('Paso 3/4: enviando a Tesseract para reconocer (modo texto disperso)...');
-    var result;
-    try{
-      result = await _conTiempo(worker.recognize(dataUrl, {tessedit_pageseg_mode:'11'}), _OCR_LECTURA_MS,
-        'La imagen tardó más de 90 segundos en leerse. Prueba con una captura más pequeña, o usa 📋 Pegar texto de Binance.');
-    }catch(errRec){
-      _paso('  detalle crudo del error: '+JSON.stringify(Object.keys(errRec||{}))+' · '+String(errRec));
-      throw errRec;
-    }
+    // ARREGLO 287: la lectura pasa por _textoDeCaptura, la misma de varias a la
+    // vez: primero el archivo tal cual, y solo si sale vacío, redibujado.
+    _paso('Paso 2/4: leyendo la imagen (modo texto disperso)...');
+    var txt = await _textoDeCaptura(worker, file, _paso);
     _paso('Paso 3/4: ✅ Tesseract respondió sin lanzar error.');
-
-    var txt = (result&&result.data&&result.data.text) || '';
     _paso('Paso 4/4: texto recibido, longitud='+txt.length+' caracteres.');
     console.log('[OCR] Texto detectado:\n'+txt);
 
@@ -24386,9 +24486,7 @@ async function _leerVariasCapturas(files){
       _ocrUpdateUI('Leyendo captura '+(i+1)+' de '+files.length+'...', 10+Math.round(88*i/files.length));
       var fila={nombre:files[i].name||('captura '+(i+1)), parsed:null, motivo:''};
       try{
-        var url=await _imagenAPng(files[i]);
-        var res=await _conTiempo(worker.recognize(url,{tessedit_pageseg_mode:'11'}), _OCR_LECTURA_MS, 'tardó más de 90 segundos en leerse');
-        var txt=(res&&res.data&&res.data.text)||'';
+        var txt=await _textoDeCaptura(worker, files[i]);
         var pr=txt.trim()?_parsearOCR(txt):null;
         if(pr && pr.usdt && pr.tasa) fila.parsed=pr;
         else fila.motivo='no encontré los USDT y la tasa en esta imagen';

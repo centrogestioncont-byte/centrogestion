@@ -6866,7 +6866,24 @@ console.log("\n— FASE 2: la cuenta madre —");
   const leer = sinComentarios(sacarFuncion("leerComprobanteOCR"));
   ok(/await _conTiempo\(Tesseract\.createWorker\(/.test(leer) && /_OCR_ARRANQUE_MS, _MSG_OCR_ARRANQUE\)/.test(leer),
      "si el lector no arranca, lo dice a los 40 s en vez de quedarse en «Iniciando...»");
-  ok(/_conTiempo\(worker\.recognize\(/.test(leer), "y leer una imagen también tiene tope");
+  ok(/await _textoDeCaptura\(worker, file, _paso\)/.test(leer), "una captura se lee por _textoDeCaptura");
+  // ARREGLO 287: en su Android el lienzo salía vacío (78 KB = un PNG de un
+  // solo color) y Tesseract recibía una hoja en blanco. El archivo va tal cual
+  // primero; el redibujado, solo si eso sale vacío.
+  const tc = sinComentarios(sacarFuncion("_textoDeCaptura"));
+  ok(/_conTiempo\(worker\.recognize\(src,/.test(tc), "leer una imagen tiene tope");
+  ok(tc.indexOf("leer(file)") > -1 && tc.indexOf("leer(file)") < tc.indexOf("_imagenAPng("),
+     "primero el archivo tal cual, el lienzo solo de respaldo");
+  ok(/var cerrado=await _jpegCerrado\(file\);\s*if\(cerrado\)\{\s*file=cerrado;/.test(tc) &&
+     tc.indexOf("_jpegCerrado(") < tc.indexOf("_imagenAPng("),
+     "un JPEG sin cerrar se cierra en una copia ANTES de dibujarlo (sus capturas vienen así)");
+  const jc = sinComentarios(sacarFuncion("_jpegCerrado"));
+  ok(/out\.set\(b\); out\[b\.length\]=0xFF; out\[b\.length\+1\]=0xD9;/.test(jc),
+     "y el fin va detrás de TODO, ceros incluidos (recortándolos no decodifica)");
+  ok(/if\(d\.plano\)\{ planos\+\+; continue; \}/.test(tc) && /\['bitmap','img'\]/.test(tc),
+     "un lienzo de un solo color no se manda: se prueba la otra forma de dibujarlo");
+  ok(/if\(planos===modos\.length\)\{[^}]*_MSG_OCR_BLANCO/.test(tc),
+     "y si las dos salen en blanco, se dice con su nombre");
   ok(/input\.files\.length>1/.test(leer) && /_leerVariasCapturas\(/.test(leer),
      "con varias capturas va a su camino");
   ok(/id='ocr-file-input'/.test(HTML) && /accept='image\/\*' multiple id='ocr-file-input'/.test(HTML),
@@ -6876,7 +6893,7 @@ console.log("\n— FASE 2: la cuenta madre —");
   ok((varias.match(/Tesseract\.createWorker\(/g) || []).length === 1 &&
      varias.indexOf("Tesseract.createWorker(") < varias.indexOf("for("),
      "un solo lector para todas, arrancado fuera del bucle");
-  ok(/_parsearOCR\(txt\)/.test(varias) && /_imagenAPng\(/.test(varias),
+  ok(/_parsearOCR\(txt\)/.test(varias) && /_textoDeCaptura\(worker, files\[i\]\)/.test(varias),
      "y cada captura se lee con la misma lectura de una sola");
   ok(/_conTiempo\(Tesseract\.createWorker/.test(varias), "con el mismo tope de arranque");
 
