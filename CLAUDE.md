@@ -7724,3 +7724,55 @@ y bajaba **173 BRL** de la cuenta: tomaba la comisión por la cantidad, el
   («Hora de creación»). Antes ponía la hora de cuando se pegaba.
 - El P2P y la conversión no cambian; `pruebas/prestamos.js` lo fija con sus
   dos órdenes del 15/12, la venta P2P del mismo día y el texto desordenado.
+
+---
+
+## El lector de capturas, y varias a la vez (ARREGLO 286)
+
+Sus palabras del 15/12: *"nunca lo he usado porque creo que no funciona como
+debería"*. Tenía razón: **desde el ARREGLO 104 (07/10) no leyó ni una
+captura.** El candado de `_headers` no dejaba compilar WebAssembly, y el motor
+de Tesseract es WebAssembly: el worker abortaba dentro de su hilo,
+`createWorker()` no resolvía ni fallaba, y la pantalla se quedaba en
+*"⏳ Iniciando…"* para siempre, sin un error.
+
+Reproducido en Chromium con su `_headers` y Tesseract 5.1.1 servido desde disco
+(la CDN está cerrada en el entorno): con el candado de antes, aborta; con
+`'wasm-unsafe-eval'`, lee sus cinco capturas del 15/12 al céntimo.
+
+- **`'wasm-unsafe-eval'` en `script-src`, no `'unsafe-eval'`.** Deja compilar
+  WebAssembly y nada más: `eval()` de texto sigue prohibido. La guardia del 104
+  exige las dos cosas.
+- **Un lector que no arranca LO DICE** (`_conTiempo`): 40 s para arrancar y 90
+  para leer cada imagen. Un botón que se cuelga en silencio se ve igual que uno
+  lento, y ahí se queda ella esperando.
+- **El progreso vive en S** (`_OCR_PROG`): el sondeo de cada 8 s repinta la
+  pestaña y la barra desaparecía a media lectura.
+
+### Varias capturas a la vez
+
+El Excel de Binance no sirve para lo de hoy: el historial P2P llega con un día
+de retraso. Ahora el botón acepta varias imágenes (`_leerVariasCapturas`):
+
+- **Misma lectura y misma puerta.** Cada captura pasa por `_parsearOCR` y se
+  guarda por `saveIU` en modo lote (`_IU_LOTE`). Una segunda manera de leer o de
+  guardar se separaría con el primer cambio.
+- **En lote, saveIU no pregunta una por una** lo que ya se preguntó para todas
+  (un solo resumen con lo que sale de cada cuenta y lo que entra), y **no guarda
+  lo que solo no guardaría**: un descuadre, una orden ya registrada, una venta
+  sin cuenta. Esas se quedan en la lista con el motivo. El traspaso automático
+  (ARREGLO 130/282) sí corre, venta por venta, y se dice al final.
+- **Lo que no cuadra o ya está registrado nace desmarcado**; lo repetido no se
+  puede marcar. Lo que no cuadra tiene "revisarla en el formulario".
+- **Las cuentas se eligen una vez por grupo** (tipo + moneda). La de USDT sale
+  con la regla del 282 (Julio en ventas por Bs); la del banco, la de la última
+  operación de ese tipo y moneda, mirando también los archivados.
+- **Se guardan por hora del comprobante**, con `_idLoteNuevo()`: el id del lote
+  desempata el FIFO y en lote caen varias en el mismo milisegundo.
+- **Marcar y elegir cuenta no llaman a `R()`** (ARREGLO 32).
+
+Medido con sus cinco capturas del 15/12 (una ya registrada): las lee en ~11 s,
+la registrada sale desmarcada, guarda las otras cuatro con Julio en 0 y traspasa
+desde Saipha venta por venta (9,77 · 48,52 · 19,74 · 9,40), el banco sube
+92.995,42 y la compra pierde 87,43 de su restante. La lectura de una sola sale
+igual que antes. 24 pestañas, 0 errores; 15 pruebas negativas, 15 cazadas.
