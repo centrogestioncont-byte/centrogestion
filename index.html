@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261211_v369";
+var APP_VERSION = "20261215_v370";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -23698,7 +23698,7 @@ function _rellenarDesdePegado(parsed){
   // Llenar S.nIU directamente — es el formulario con las cuentas
   var _kCta0=_claveCtaIU(S.nIU);   // ARREGLO 282
   S.nIU.tipo      = parsed.tipo  ||'compra';
-  S.nIU.plataforma  = 'Binance P2P';
+  S.nIU.plataforma  = parsed.plataforma||'Binance P2P';   // ARREGLO 285: una orden Spot lo dice
   if(parsed.tasa)  S.nIU.tasa       = parsed.tasa;
   if(parsed.usdt)  S.nIU.usdt       = parsed.usdt;
   if(parsed.ordenId) S.nIU.ordenId  = parsed.ordenId;
@@ -23718,6 +23718,7 @@ function _rellenarDesdePegado(parsed){
   // por bolívares). saveIU no deja guardar una venta sin cuenta.
   if(_claveCtaIU(S.nIU)!==_kCta0) _soltarCtaIU();
   _ponerCtaDefectoIU();
+  if(parsed.hora) S.nIU.hora = parsed.hora;   // ARREGLO 285: la del comprobante, no la de ahora
   if(parsed.fecha) S.nIU.fecha = parsed.fecha;
   else if(!S.nIU.fecha){
     var h=new Date();
@@ -23863,6 +23864,120 @@ function _cuadrarP2P(U, F){
   return (mejor && empates===1) ? mejor : null;
 }
 
+// ── ARREGLO 285 (15/12/2026): la orden SPOT de Binance ──────────────────────
+// Ella empezó a comprar USDT con una orden límite en el par USDT/BRL en vez de
+// por P2P. La pantalla de esa orden no se parece a la del P2P:
+//
+//   Orden número           351498891
+//   Tipo                   Limit Order / Comprar
+//   Completado/Monto       173 / 173
+//   Promedio / Precio      5,7847 / 5,7847
+//   Comisión               0,17300000 USDT
+//   Total                  1.000,75310000 BRL
+//   Fecha de creación      2026-12-15 07:51:43
+//   Detalles del Trade ... Precio 5,7847 · Monto 173 · Comisión 0,173 USDT
+//
+// Por el camino del P2P salía todo cambiado: 0,173 USDT donde son 173 (tomaba
+// la comisión por la cantidad), 173 BRL donde son 1.000,75 (el «Monto» son los
+// USDT, no los reales) y sin número de orden (el del P2P tiene 20 cifras, éste
+// 9). Por eso aquí cada dato sale de SU sitio:
+//
+//   USDT     lo COMPLETADO, el primero de «Completado/Monto»: una orden llenada
+//            a medias solo compró eso
+//   tasa     el PROMEDIO, el primero de «Promedio / Precio»: es al que se llenó
+//   fiat     el TOTAL
+//   comisión en una compra la cobra en USDT; en una venta, en la moneda que
+//            recibe, y se pasa a USDT con la misma tasa
+//
+// Y se comprueba solo, como el P2P: Total = Completado × Promedio. Si el lector
+// de imágenes desordena las líneas (etiquetas a un lado, valores al otro) las
+// parejas «a / b» siguen en el mismo orden que sus etiquetas, y lo que decide
+// es esa cuenta, no la cercanía de la etiqueta.
+function _esOrdenSpot(t){
+  return /Completado\s*\/\s*Monto|Promedio\s*\/\s*Precio|\b(?:Limit|Market)\s*Order\b|Detalles\s*del\s*Trade|Filled\s*\/\s*Amount|Average\s*\/\s*Price|Trade\s*Details/i.test(t);
+}
+function _parsearSpot(t, dec){
+  var r={tipo:'compra',moneda:'BRL',comision:0,_dec:dec,plataforma:'Binance Spot',spot:true};
+  var MON='(BRL|VES|PEN|COP|EUR|USD|ARS)', NUM='(-?\\d[\\d.,]*)';
+  var mPar=t.match(new RegExp('\\bUSDT\\s*\\/\\s*'+MON+'\\b','i'));
+  if(mPar) r.moneda=mPar[1].toUpperCase();
+  // En el par USDT/BRL «Comprar» es comprar USDT pagando reales.
+  var mTipo=t.match(/Order\s*\/\s*(Comprar|Vender|Buy|Sell)\b/i)||t.match(/\b(Comprar|Vender|Buy|Sell)\b/i);
+  if(mTipo) r.tipo=/Comprar|Buy/i.test(mTipo[1])?'compra':'venta';
+
+  // Las dos parejas «a / b»: Completado/Monto y Promedio/Precio. Primero pegadas
+  // a su etiqueta; si el lector las separó, por el orden en que salen.
+  var reComp=/Completado\s*\/\s*Monto|Filled\s*\/\s*Amount/i, reProm=/Promedio\s*\/\s*Precio|Average\s*\/\s*Price/i;
+  function pegada(reLab){
+    var m=t.match(new RegExp('(?:'+reLab.source+')\\s*:?\\s*'+NUM+'\\s*\\/\\s*'+NUM,'i'));
+    return m?[_numOCR(m[1],dec),_numOCR(m[2],dec)]:null;
+  }
+  var comp=pegada(reComp), prom=pegada(reProm);
+  if(!comp||!prom){
+    var pares=[], m, rePar=new RegExp(NUM+'\\s*\\/\\s*'+NUM,'g');
+    while((m=rePar.exec(t))!==null) pares.push([_numOCR(m[1],dec),_numOCR(m[2],dec)]);
+    var iC=t.search(reComp), iP=t.search(reProm);
+    if(pares.length>=2 && iC>-1 && iP>-1){
+      if(!comp) comp=(iC<iP)?pares[0]:pares[1];
+      if(!prom) prom=(iC<iP)?pares[1]:pares[0];
+    } else if(pares.length===1){
+      if(!comp && iC>-1) comp=pares[0]; else if(!prom && iP>-1) prom=pares[0];
+    }
+  }
+  // Los números con la moneda del par detrás: el Total y, en una venta, la comisión.
+  var fiats=[], fm, reF=new RegExp(NUM+'\\s*'+r.moneda+'\\b','gi');
+  while((fm=reF.exec(t))!==null) fiats.push(Math.abs(_numOCR(fm[1],dec)));
+  var mTot=t.match(new RegExp('Total\\s*:?\\s*'+NUM+'\\s*'+r.moneda+'\\b','i'));
+  var totales=mTot?[Math.abs(_numOCR(mTot[1],dec))]:fiats;
+
+  // La cuenta decide: Total = Completado × Promedio. Ante dos que cuadran igual
+  // manda el primero de cada pareja (lo completado y el promedio).
+  var mejor=null;
+  (comp||[]).forEach(function(u,iu){ (prom||[]).forEach(function(p,ip){ totales.forEach(function(T){
+    if(!(u>0&&p>0&&T>0)) return;
+    var err=Math.abs(T-u*p);
+    if(err>Math.max(0.05,T*0.002)) return;
+    var peso=err+(iu+ip)*1e-9;
+    if(!mejor||peso<mejor.peso) mejor={u:u,p:p,T:T,peso:peso};
+  }); }); });
+  if(mejor){ r.usdt=mejor.u; r.tasa=mejor.p; r.cuadra=true; }
+  else {
+    r.cuadra=false;
+    if(comp) r.usdt=comp[0];
+    if(prom) r.tasa=prom[0];
+  }
+  var total=mejor?mejor.T:(totales.length?totales[0]:0);
+
+  // La comisión de la ORDEN es la primera que sale (las de abajo son por trade).
+  var limCom=function(x,base){ return x>0 && (!base || x<base*0.02); };
+  if(r.tipo==='compra'){
+    var mU=t.match(/(-?\d[\d.,]*)\s*USDT\b/gi)||[];
+    for(var i=0;i<mU.length;i++){
+      var c=Math.abs(_numOCR(mU[i].replace(/USDT/i,''),dec));
+      if(limCom(c,r.usdt)){ r.comision=c; break; }
+    }
+    if(total) r.monto=total;
+  } else {
+    // Venta: Binance cobra en la moneda que entra. Lo que recibe es el Total
+    // menos esa comisión, y la comisión pasa a USDT con la misma tasa, así el
+    // lote cuadra igual que una venta P2P: (USDT − comisión) × tasa = recibido.
+    var comF=0;
+    for(var k=0;k<fiats.length;k++){ if(fiats[k]!==total && limCom(fiats[k],total)){ comF=fiats[k]; break; } }
+    if(comF && r.tasa) r.comision=Math.round(comF/r.tasa*1e6)/1e6;
+    if(total) r.monto=Math.round((total-comF)*100)/100;
+    if(r.usdt) r.liberado=Math.round((r.usdt-r.comision)*1e6)/1e6;
+  }
+
+  // Número de orden: el de Spot tiene 9 cifras, no 20 como el del P2P.
+  var mOrd=t.match(/(?:Orden\s*n[uú]mero|Order\s*(?:No\.?|number|ID))\s*:?\s*(\d{6,25})\b/i)||
+           t.match(/(?:^|[^\d.,\/:\-])(\d{6,25})(?![\d.,\/:\-])/);
+  if(mOrd) r.ordenId=mOrd[1];
+  // Fecha y hora: la primera que sale es la de creación.
+  var mFH=t.match(/(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?/);
+  if(mFH){ r.fecha=mFH[1]; if(mFH[2]) r.hora=_horaLote(mFH[2]); }
+  return r;
+}
+
 function _parsearOCR(txt){
   if(!txt||!txt.trim()) return null;
   // Normalizar TODO el texto a una sola línea con espacios simples.
@@ -23885,6 +24000,8 @@ function _parsearOCR(txt){
   return r;
 }
 function _parsearConLocale(t, dec){
+  // ARREGLO 285: la orden Spot va por su propio camino (ver _parsearSpot).
+  if(_esOrdenSpot(t)) return _parsearSpot(t, dec);
   var r={tipo:'compra',moneda:'VES',comision:0,_dec:dec};
 
   // ── ARREGLO 25 (02/09/2026): formato "Detalles de la conversión" ─────────
@@ -23978,8 +24095,8 @@ function _parsearConLocale(t, dec){
   }
 
   // ── Fecha ISO (yyyy-mm-dd) ────────────────────────────────────────────────
-  var mFecha=t.match(/(\d{4}-\d{2}-\d{2})/);
-  if(mFecha) r.fecha=mFecha[1];
+  var mFecha=t.match(/(\d{4}-\d{2}-\d{2})(?:\s+(\d{1,2}:\d{2}(?::\d{2})?))?/);
+  if(mFecha){ r.fecha=mFecha[1]; if(mFecha[2]) r.hora=_horaLote(mFecha[2]); }   // ARREGLO 285: y la hora
 
   // ── Derivar lo que falta a partir de lo demás ─────────────────────────────
   if(!r.monto&&r.usdt&&r.tasa) r.monto=Math.round(r.usdt*r.tasa*100)/100;
@@ -23999,7 +24116,7 @@ function _numLegible(n){ return String(n).replace('.',','); }
 function _resumenPegado(p){
   var lib=(p.liberado!==undefined)?p.liberado:p.usdt;
   var L=[];
-  L.push((p.tipo==='compra'?'COMPRA':'VENTA')+' de USDT · '+(p.moneda||'?'));
+  L.push((p.tipo==='compra'?'COMPRA':'VENTA')+' de USDT · '+(p.moneda||'?')+(p.spot?' · orden Spot':''));
   L.push('');
   L.push('Cantidad total ..... '+f2(p.usdt||0)+' USDT   (lo que sale/entra en Binance)');
   L.push('Comisión ........... '+_numLegible(p.comision||0)+' USDT');
@@ -24017,7 +24134,7 @@ function _resumenPegado(p){
     : '⚠️ NO CUADRA con el propio comprobante ('+f2(lib||0)+' × '+_numLegible(p.tasa||0)+' = '+
       f2((lib||0)*(p.tasa||0))+', no '+f2(p.monto||0)+').\nRevisa cada campo a mano antes de guardar.');
   if(p.ordenId) L.push('Orden .............. '+p.ordenId);
-  if(p.fecha)   L.push('Fecha .............. '+p.fecha);
+  if(p.fecha)   L.push('Fecha .............. '+p.fecha+(p.hora?' '+p.hora:''));
   L.push('');
   L.push('¿Es esto lo que dice tu comprobante?');
   return L.join('\n');
