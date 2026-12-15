@@ -7776,3 +7776,33 @@ la registrada sale desmarcada, guarda las otras cuatro con Julio en 0 y traspasa
 desde Saipha venta por venta (9,77 · 48,52 · 19,74 · 9,40), el banco sube
 92.995,42 y la compra pierde 87,43 de su restante. La lectura de una sola sale
 igual que antes. 24 pestañas, 0 errores; 15 pruebas negativas, 15 cazadas.
+
+### Sus capturas son JPEG sin cerrar (ARREGLO 287)
+
+La v371 arrancó en su teléfono y las cinco capturas salieron *"no encontré los
+USDT y la tasa"*. La bitácora de una sola dijo *"imagen normalizada, 78KB"* y
+*"longitud=0"*: **78 KB es exactamente un PNG de 1.080 × 2.400 de un solo
+color** (medido en Chromium). A Tesseract le llegaba una hoja en blanco.
+
+Y la causa salió de **medir sus archivos**: sus capturas acaban en ceros de
+relleno, **sin el marcador de fin** (FF D9). Un `<img>` de la PC las dibuja
+igual; un decodificador estricto no: `createImageBitmap` contesta *"could not
+be decoded"* y Tesseract *"Error attempting to read image"*. Poniéndole el fin
+**detrás de los ceros** (recortándolos no vale), `createImageBitmap` la
+decodifica entera.
+
+- **`_textoDeCaptura()` es la única lectura**, para una captura y para varias.
+- **Un JPEG sin cerrar se cierra en una copia en memoria** (`_jpegCerrado`);
+  su archivo no se toca.
+- **Un JPEG cerrado o un PNG va tal cual** a Tesseract, sin lienzo.
+- **Si hay que dibujar, dos formas**: `createImageBitmap` y, si no, `<img>` con
+  `decode()`.
+- **Un lienzo de un solo color no se manda** (`_lienzoPlano`): se prueba la
+  otra forma y, si las dos salen en blanco, se dice *"tu navegador entrega esta
+  imagen en blanco"*, no *"no encontré los USDT"*.
+
+**Lo que no se pudo medir: su Android.** Aquí no hay uno. Se simuló dibujando
+en blanco el `<img>` (lo que hacía v371): v371 falla y v372 la lee por el
+bitmap; dibujando en blanco las dos, v372 lo dice con su nombre. Si en su
+teléfono sigue fallando, la bitácora de una sola captura dice ya qué forma se
+probó y qué salió.
