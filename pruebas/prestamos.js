@@ -148,6 +148,7 @@ const NECESARIAS = ["_esAdelantoSueldo", "_adelantosSueldo", "_cuentaContraSueld
                     "esBancoVES", "consumirInventarioFIFO", "_restaurarVentasFIFO",
                     "COM", "_comIU", "_localeOCR", "_numOCR",
                     "_candUSDT", "_candFiat", "_cuadrarP2P", "_parsearOCR", "_parsearConLocale", "_numLegible",
+                    "_esOrdenSpot", "_parsearSpot",
                     "_tasaAutoPago", "_deudaCubierta", "_htmlTasaInvertida",
                     "_htmlTasaEnPalabras", "_htmlEquivAbono",
                     "_pasoRedondeoCobro", "_montoACobrar", "_fMontoCobro",
@@ -1720,6 +1721,92 @@ ok(/errLib\s*=\s*Math\.abs\(imp\s*-\s*lib\s*\*\s*pre\)/.test(HTML) &&
    /errTot\s*=\s*Math\.abs\(imp\s*-\s*tot\s*\*\s*pre\)/.test(HTML) &&
    /Math\.min\(errLib,\s*errTot\)/.test(HTML),
    "ARREGLO 209: el cuadre compara el importe con lib*pre Y con tot*pre");
+
+// ARREGLO 285 (15/12/2026): la orden SPOT de Binance (Limit Order en USDT/BRL).
+// Por el camino del P2P salia 0,173 USDT donde son 173 (la comision tomada por
+// la cantidad), 173 BRL donde son 1.000,75 (el «Monto» son USDT) y sin numero
+// de orden (9 cifras, no 20). Sus dos ordenes del 15/12, tal cual:
+const SPOT_173 = [
+  "USDT/BRL", "Completado 100%", "Orden número", "351498891", "Tipo",
+  "Limit Order / Comprar", "Completado/Monto", "173 / 173", "Promedio / Precio",
+  "5,7847 / 5,7847", "Condiciones", "--", "Comisión", "0,17300000 USDT", "Total",
+  "1.000,75310000 BRL", "Fecha de creación", "2026-12-15 07:51:43",
+  "Fecha de actualización", "2026-12-15 07:51:43", "Detalles del Trade", "Fecha",
+  "2026-12-15 07:51:43", "Precio", "5,7847", "Monto", "173", "Comisión",
+  "0,173 USDT", "Rol", "Taker", "No hay más información"
+].join("\n");
+const ESPERA_173 = { tipo: "compra", moneda: "BRL", usdt: 173, tasa: 5.7847, comision: 0.173,
+  monto: 1000.7531, cuadra: true, ordenId: "351498891", fecha: "2026-12-15",
+  hora: "07:51:43", plataforma: "Binance Spot" };
+comprobante("orden Spot 351498891 (texto en orden)", SPOT_173, ESPERA_173);
+comprobante("orden Spot 351497200", [
+  "USDT/BRL", "Orden número 351497200", "Tipo Limit Order / Comprar",
+  "Completado/Monto 172,9 / 172,9", "Promedio / Precio 5,7838 / 5,7838",
+  "Comisión 0,17290000 USDT", "Total 1.000,01902000 BRL",
+  "Fecha de creación 2026-12-15 07:41:21", "Detalles del Trade", "Precio 5,7838",
+  "Monto 172,9", "Comisión 0,1729 USDT", "Rol Taker"
+].join("\n"), { tipo: "compra", moneda: "BRL", usdt: 172.9, tasa: 5.7838, comision: 0.1729,
+  monto: 1000.01902, cuadra: true, ordenId: "351497200", hora: "07:41:21" });
+// El lector de la imagen suele dar todas las etiquetas primero y los valores
+// despues. Las parejas «a / b» siguen el orden de sus etiquetas.
+comprobante("orden Spot con etiquetas y valores separados", [
+  "USDT/BRL", "Completado 100%", "Orden número", "Tipo", "Completado/Monto",
+  "Promedio / Precio", "Condiciones", "Comisión", "Total", "Fecha de creación",
+  "Fecha de actualización", "351498891", "Limit Order / Comprar", "173 / 173",
+  "5,7847 / 5,7847", "--", "0,17300000 USDT", "1.000,75310000 BRL",
+  "2026-12-15 07:51:43", "2026-12-15 07:51:43", "Detalles del Trade", "Fecha",
+  "Precio", "Monto", "Comisión", "Rol", "2026-12-15 07:51:43", "5,7847", "173",
+  "0,173 USDT", "Taker"
+].join("\n"), ESPERA_173);
+// Pegado sin saltos de linea (el prompt del movil se los come).
+comprobante("orden Spot pegada en una sola linea", SPOT_173.replace(/\n/g, " "), ESPERA_173);
+// Y en ingles, con punto decimal.
+comprobante("orden Spot en ingles", [
+  "USDT/BRL", "Order No. 351498891", "Type Limit Order / Buy", "Filled/Amount 173 / 173",
+  "Average / Price 5.7847 / 5.7847", "Fee 0.17300000 USDT", "Total 1,000.75310000 BRL",
+  "Creation Time 2026-12-15 07:51:43"
+].join("\n"), ESPERA_173);
+// Si la pantalla pone el monto arriba («+173 USDT»), ese no es la comision:
+// la comision de una orden nunca pasa del 2 % de lo comprado.
+comprobante("orden Spot con el monto en USDT arriba", "+173 USDT\n" + SPOT_173, ESPERA_173);
+// Llenada a medias: compro solo lo completado, al promedio, y eso cuadra con el Total.
+comprobante("orden Spot llenada a medias", [
+  "USDT/BRL", "Orden número 351400000", "Limit Order / Comprar",
+  "Completado/Monto 50 / 173", "Promedio / Precio 5,7800 / 5,7847",
+  "Comisión 0,05000000 USDT", "Total 289,00000000 BRL", "Fecha de creación 2026-12-15 08:00:00"
+].join("\n"), { tipo: "compra", usdt: 50, tasa: 5.78, comision: 0.05, monto: 289, cuadra: true });
+// Venta Spot: la comision la cobra en reales. Recibe Total - comision, y la
+// comision pasa a USDT con la misma tasa: (173 - 0,173) x 5,7847 = 999,75.
+comprobante("orden Spot de venta", [
+  "USDT/BRL", "Orden número 351500000", "Tipo Limit Order / Vender",
+  "Completado/Monto 173 / 173", "Promedio / Precio 5,7847 / 5,7847",
+  "Comisión 1,00075310 BRL", "Total 1.000,75310000 BRL", "Fecha de creación 2026-12-15 09:00:00"
+].join("\n"), { tipo: "venta", moneda: "BRL", usdt: 173, tasa: 5.7847, comision: 0.173,
+  liberado: 172.827, monto: 999.75, cuadra: true, ordenId: "351500000" });
+// Un Spot con un numero mal leido no cuadra y lo dice.
+ok(F._parsearOCR(SPOT_173.replace("1.000,75310000 BRL", "1.900,75310000 BRL")).cuadra === false,
+   "orden Spot que no cuadra se marca como dudosa");
+// Lo que ya funcionaba no entra por aqui: su venta P2P del 15/12 y la conversion.
+comprobante("venta P2P del 15/12 sigue igual", [
+  "Detalles de la orden", "-118.79 USDT", "Completada", "Vender USDT", "Chat",
+  "Importe en fiat", "Bs 126,380.25", "Precio", "Bs 1,066.5", "Cantidad total",
+  "118.79 USDT", "Cantidad liberada", "118.50 USDT", "Comisión", "0.29 USDT",
+  "N.º de orden", "22966120683887673344", "Hora de creación", "2026-12-15 07:45:24",
+  "Alias del comprador", "User-541c7", "Método de pago", "Banco de Venezuela"
+].join("\n"), { tipo: "venta", moneda: "VES", usdt: 118.79, liberado: 118.5, comision: 0.29,
+  tasa: 1066.5, monto: 126380.25, cuadra: true, ordenId: "22966120683887673344",
+  fecha: "2026-12-15", hora: "07:45:24" });
+ok(!F._esOrdenSpot(OCR_P2P) && !F._esOrdenSpot(OCR_CONV) && !F._esOrdenSpot(OCR_P2P_ES),
+   "ni el P2P ni la conversion se toman por orden Spot");
+ok(F._parsearOCR(OCR_P2P).plataforma === undefined && F._parsearOCR(OCR_CONV).plataforma === undefined,
+   "y siguen saliendo como Binance P2P (sin plataforma propia)");
+// El formulario usa la plataforma y la hora que trae el comprobante.
+ok(/S\.nIU\.plataforma\s*=\s*parsed\.plataforma\|\|'Binance P2P'/.test(HTML),
+   "la plataforma sale del comprobante (Spot) y si no, Binance P2P");
+ok(/if\(parsed\.hora\) S\.nIU\.hora = parsed\.hora;/.test(HTML),
+   "la hora sale del comprobante, no de la hora de ahora");
+ok(/if\(_esOrdenSpot\(t\)\) return _parsearSpot\(t, dec\);/.test(HTML),
+   "la orden Spot se decide antes que el P2P y la conversion");
 
 // Los numeros, en las dos escrituras.
 ok(F._localeOCR("Bs 19,996.8") === ".", "con 19,996.8 el decimal es el punto");
