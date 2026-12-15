@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261215_v370";
+var APP_VERSION = "20261215_v371";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -19736,26 +19736,35 @@ function _cubrirUsdtParaVenta(f, usdt, avisos){
   return f2(falta)+" USDT desde "+cOrig.nombre;
 }
 
+// ARREGLO 286: con _IU_LOTE puesto (varias capturas a la vez) saveIU no
+// pregunta lo que ya se preguntó UNA vez para todo el lote, ni salta un aviso
+// por operación: lo apunta y lo dice quien llama, al final. Lo que NO se puede
+// guardar (descuadre, freno, orden repetida, sin cuenta) tampoco se guarda en
+// lote: se apunta el motivo y esa captura se queda en la lista. Devuelve true
+// solo si guardó.
+var _IU_LOTE=null;
+function _avIU(m){ if(_IU_LOTE) _IU_LOTE.err.push(String(m).replace(/^⚠️\s*/,"")); else alert(m); }
 function saveIU(){
   var f=S.nIU;
   var usdt=parseFloat(f.usdt)||0,tasa=parseFloat(f.tasa)||0,com=_comIU(f.comision);
-  if(!f.fecha||!usdt||!tasa){alert("Completa: fecha, USDT y tasa.");return;}
+  if(!f.fecha||!usdt||!tasa){_avIU("Completa: fecha, USDT y tasa.");return;}
   // ARREGLO 282: una venta sin cuenta de USDT no se descuenta de ningún sitio
   // y el traspaso automático del 130 no salta. No se guarda.
   if(f.tipo==="venta" && !_ctaUsdtValidaIU(f.cuentaId)){
-    alert("⚠️ Elige la cuenta USDT (Binance) de donde salen estos "+f2(usdt)+" USDT.\n\n"+
+    _avIU("⚠️ Elige la cuenta USDT (Binance) de donde salen estos "+f2(usdt)+" USDT.\n\n"+
       "Una venta tiene que descontarse de alguna cuenta: sin ella el saldo de Binance no baja "+
       "y no puedo traspasar lo que falte. No se guardó nada.");
     return;
   }
   if(!confirmarFechaFutura(f.fecha,"Esta operación")) return;
   // ARREGLO 247: por encima del 2 % no se pregunta: no se guarda.
-  var _fr=_frenoIU(); if(_fr){ alert(_fr.msg); return; }
+  var _fr=_frenoIU(); if(_fr){ _avIU(_fr.msg); return; }
   // ARREGLO 66: los tres numeros tienen que contar la misma historia. Va
   // antes que el resto de confirmaciones porque es el que revela el dedazo:
   // el 19/08 apunto 1.261,77 USDT donde salieron 1.291,83 y el lote quedo
   // guardado diciendo una tasa que no era la que ella misma escribio al lado.
   var _desc=_descuadreIU();
+  if(_desc && _IU_LOTE){ _avIU("Los números no cuadran entre sí: revísala sola en el formulario."); return; }
   if(_desc){
     if(!confirm("⚠️ Los números no cuadran entre sí.\n\n"+
       f4(usdt)+" USDT a "+f4(tasa)+" dan "+f2(_desc.esperado)+" "+_desc.mon+",\n"+
@@ -19774,16 +19783,17 @@ function saveIU(){
     var avisoNegativo=(cOrig0&&quedaria0<-0.01)?
       "\n\n⚠️ ATENCIÓN: \""+cOrig0.nombre+"\" tiene "+f2(saldoActual0)+" "+(f.moneda||"BRL")+" ahora mismo. Después de esta compra quedaría en "+f2(quedaria0)+" (negativo). Confirma solo si ya sabes de dónde va a salir/entrar ese dinero (una remesa pendiente, un cobro, etc.)."
       :"";
-    if(!confirm("Vas a registrar:\n\nCOMPRA de "+f2(usdt)+" USDT\ncon "+f2(mo0)+" "+(f.moneda||"BRL")+"\ndesde: "+(cOrig0?cOrig0.nombre:"(sin cuenta seleccionada)")+"\n\n¿Es correcto? Si pagaste con otra moneda o cuenta, cancela y corrígelo arriba."+avisoNegativo))return;
+    if(!_IU_LOTE && !confirm("Vas a registrar:\n\nCOMPRA de "+f2(usdt)+" USDT\ncon "+f2(mo0)+" "+(f.moneda||"BRL")+"\ndesde: "+(cOrig0?cOrig0.nombre:"(sin cuenta seleccionada)")+"\n\n¿Es correcto? Si pagaste con otra moneda o cuenta, cancela y corrígelo arriba."+avisoNegativo))return;
   }else{
     var cDest0=(S.cuentas||[]).find(function(c){return c.id===f.cuentaDestinoId;});
-    if(!confirm("Vas a registrar:\n\nVENTA de "+f2(usdt)+" USDT\nrecibiendo "+(f.monedaVenta||"VES")+"\nen: "+(cDest0?cDest0.nombre:"(sin cuenta seleccionada)")+"\n\n¿Es correcto? Si recibiste otra moneda o en otra cuenta, cancela y corrígelo arriba."))return;
+    if(!_IU_LOTE && !confirm("Vas a registrar:\n\nVENTA de "+f2(usdt)+" USDT\nrecibiendo "+(f.monedaVenta||"VES")+"\nen: "+(cDest0?cDest0.nombre:"(sin cuenta seleccionada)")+"\n\n¿Es correcto? Si recibiste otra moneda o en otra cuenta, cancela y corrígelo arriba."))return;
     // ARREGLO 130: si en la cuenta de USDT no alcanza, el traspaso sale solo
     // por el monto exacto. Va DESPUÉS de que confirme la venta y ANTES de
     // escribir el lote: hacerlo antes dejaría el dinero movido sin operación
     // detrás si cancela. Y lo que mueva SE DICE, aquí mismo.
-    var _trasp=_cubrirUsdtParaVenta(f, usdt);
-    if(_trasp) alert("↔️ Traspasé "+_trasp+" para cubrir esta venta.\n\nQueda registrado como un traspaso normal, lo puedes ver en Balance de Cuentas.");
+    var _trasp=_cubrirUsdtParaVenta(f, usdt, _IU_LOTE?_IU_LOTE.avisos:undefined);
+    if(_trasp && _IU_LOTE) _IU_LOTE.trasp.push(_trasp);
+    else if(_trasp) alert("↔️ Traspasé "+_trasp+" para cubrir esta venta.\n\nQueda registrado como un traspaso normal, lo puedes ver en Balance de Cuentas.");
   }
   // ── Verificar Order ID duplicado ──────────────────────────────────────────
   var ordenId=(f.ordenId||'').trim();
@@ -19793,6 +19803,7 @@ function saveIU(){
   // ordenes registradas dos veces entraron exactamente por ese hueco: en las
   // cuatro, el primer lote ya estaba archivado cuando llego el duplicado.
   var _yaEsta=_loteConOrden(ordenId);
+  if(_yaEsta && _IU_LOTE){ _avIU("Esta orden ya está registrada."); return; }
   if(_yaEsta){
     if(!confirm('⚠️ Ya existe un lote con Order ID '+ordenId+':\n\n'+
       (_yaEsta.fecha||'')+' · '+(_yaEsta.tipo==='compra'?'compra':'venta')+' de '+f4(_yaEsta.usdt)+' USDT '+(_yaEsta.moneda||'')+' a '+f4(_yaEsta.tasa)+
@@ -19808,7 +19819,7 @@ function saveIU(){
     // el bruto (usdt) y la comisión quedaba solo anotada sin restarse realmente,
     // haciendo que la cuenta quedara con más USDT del que en verdad hay en Binance.
     var usdtNeto=Math.round((usdt-com)*10000)/10000;
-    S.inventarioUsdt.push({id:Date.now(),tipo:"compra",fecha:fecha,fechaIso:fechaIso,hora:hora,moneda:f.moneda||"BRL",
+    S.inventarioUsdt.push({id:_idLoteNuevo(),tipo:"compra",fecha:fecha,fechaIso:fechaIso,hora:hora,moneda:f.moneda||"BRL",
       montOrigen:Math.round(mo*100)/100,usdt:usdtNeto,tasa:tasa,comision:com,bs:0,
       plataforma:f.plataforma||"",ordenId:ordenId,cuentaId:cuentaAfectada,
       cuentaOrigenId:f.cuentaOrigenId||"",  // cuenta que pagó (BRL/USD)
@@ -19863,7 +19874,7 @@ function saveIU(){
     var neto = usdt - com;
     var bs = neto * tasa;
     var bsFinal = (f.bsRecibidos && parseFloat(f.bsRecibidos)>0) ? parseFloat(f.bsRecibidos) : bs;
-    var _loteVenta={id:Date.now(),tipo:"venta",fecha:fecha,fechaIso:fechaIso,hora:hora,moneda:f.monedaVenta||"VES",
+    var _loteVenta={id:_idLoteNuevo(),tipo:"venta",fecha:fecha,fechaIso:fechaIso,hora:hora,moneda:f.monedaVenta||"VES",
       montOrigen:0,usdt:usdt,neto:neto,tasa:tasa,comision:com,
       bs:Math.round(bsFinal*1000)/1000,
       bsRestante:Math.round(bsFinal*1000)/1000,
@@ -19912,10 +19923,12 @@ function saveIU(){
   _olvidarAutoIU();   // el formulario se vacia: lo que la app habia calculado ya no vale
   // NO llamar sincronizarSaldosUsdt() aqui: los ajustes puntuales ya son correctos
   logAudit("INVENTARIO USDT",(f.tipo==="venta"?"Venta":"Compra")+" "+f2(usdt)+" USDT a "+f2n(tasa,4)+" "+(f.moneda||""));
+  if(_IU_LOTE) return true;   // ARREGLO 286: guarda y repinta quien llama, una vez
   saveData();R();
   var cNombre="";
   if(cuentaAfectada){var cF=(S.cuentas||[]).find(function(c){return c.id===cuentaAfectada;});if(cF)cNombre=" · "+cF.nombre+" actualizado";}
   alert("✅ Operación registrada"+cNombre);
+  return true;
 }
 
 // ── FLUJO DE CUENTAS ─────────────────────────────────────────────────
@@ -24140,21 +24153,86 @@ function _resumenPegado(p){
   return L.join('\n');
 }
 
+// ARREGLO 286: el progreso se guarda en S (_OCR_PROG) y el panel lo vuelve a
+// dibujar. Leer cinco capturas tarda, y el sondeo de cada 8 s repinta la
+// pestaña: escrito solo en el DOM, la barra desaparecía a mitad de lectura y
+// parecía que se había colgado.
+var _OCR_PROG=null;
+function _htmlOcrProg(status, pct){
+  return "<div style='font-size:11px;color:var(--ok-cl);margin-bottom:5px'>⏳ "+_escAud(status)+"</div>"+
+    "<div style='background:rgba(255,255,255,.1);border-radius:20px;height:6px'><div style='height:100%;background:var(--ok-cl);border-radius:20px;width:"+pct+"%'></div></div>"+
+    "<div style='font-size:10.5px;color:rgba(74,222,100,.4);margin-top:3px'>Primera vez descarga ~10MB · Las siguientes son instantáneas</div>";
+}
 function _ocrUpdateUI(status, pct, result, error){
+  _OCR_PROG=(pct!==undefined && pct>=0) ? {status:status, pct:pct} : null;
   var box=document.getElementById('ocr-status-box');
   if(!box) return;
   if(pct!==undefined && pct>=0){
-    box.innerHTML="<div style='font-size:11px;color:var(--ok-cl);margin-bottom:5px'>⏳ "+status+"</div>"+
-      "<div style='background:rgba(255,255,255,.1);border-radius:20px;height:6px'><div style='height:100%;background:var(--ok-cl);border-radius:20px;width:"+pct+"%'></div></div>"+
-      "<div style='font-size:10.5px;color:rgba(74,222,100,.4);margin-top:3px'>Primera vez descarga ~10MB · Las siguientes son instantáneas</div>";
+    box.innerHTML=_htmlOcrProg(status, pct);
   } else if(result){
-    box.innerHTML="<div style='font-size:10px;color:var(--ok-cl);background:rgba(34,197,94,.15);border:1px solid rgba(34,197,94,.3);border-radius:7px;padding:6px 10px'>✅ "+result+"<br><span style='opacity:.6;font-size:10.5px'>Revisa los campos abajo y ajusta si es necesario</span></div>";
+    box.innerHTML="<div style='font-size:10px;color:var(--ok-cl);background:rgba(34,197,94,.15);border:1px solid rgba(34,197,94,.3);border-radius:7px;padding:6px 10px'>✅ "+_escAud(result)+"<br><span style='opacity:.6;font-size:10.5px'>Revisa los campos abajo y ajusta si es necesario</span></div>";
   } else if(error){
-    box.innerHTML="<div style='font-size:10px;color:var(--rj4);background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.2);border-radius:7px;padding:6px 10px'>❌ "+error+"</div>";
+    box.innerHTML="<div style='font-size:10px;color:var(--rj4);background:rgba(248,113,113,.1);border:1px solid rgba(248,113,113,.2);border-radius:7px;padding:6px 10px'>❌ "+_escAud(error)+"</div>";
   }
 }
 
+// ── ARREGLO 286 · el lector de capturas no puede quedarse mudo ────────────
+//
+// Desde el ARREGLO 104 (07/10) el candado de contenido no dejaba compilar
+// WebAssembly, y el motor de Tesseract es WebAssembly: el worker abortaba
+// DENTRO de su hilo y createWorker() no resolvía ni fallaba nunca. En pantalla,
+// "⏳ Iniciando..." para siempre, sin un solo error. Ella dejó de usar el botón
+// creyendo que "no funciona como debería", y tenía razón: no leyó ni una
+// captura en dos meses. Reproducido en Chromium con su _headers y Tesseract
+// 5.1.1 servido desde disco: con el candado de antes, aborta; con
+// 'wasm-unsafe-eval', lee sus capturas del 15/12 al céntimo.
+//
+// El candado ya está arreglado en _headers. Esto es la otra mitad: que un
+// lector que no arranca LO DIGA. Un botón que se cuelga en silencio se ve
+// igual que uno que va lento, y ahí se queda ella esperando.
+var _OCR_ARRANQUE_MS=40000, _OCR_LECTURA_MS=90000;
+var _MSG_OCR_ARRANQUE="El lector de imágenes no arrancó en 40 segundos. Puede ser la conexión "+
+  "(la primera vez descarga unos 10 MB) o el navegador. Vuelve a intentarlo, y mientras tanto "+
+  "usa 📋 Pegar texto de Binance.";
+function _conTiempo(prom, ms, msg){
+  var t;
+  return Promise.race([
+    prom,
+    new Promise(function(_, rej){ t=setTimeout(function(){ var e=new Error(msg); e.ocrTiempo=true; rej(e); }, ms); })
+  ]).then(function(v){ clearTimeout(t); return v; }, function(e){ clearTimeout(t); throw e; });
+}
+// La imagen se redibuja a PNG sobre blanco antes de leerla: así entran igual
+// una captura con transparencia y una foto. La usan los dos caminos.
+function _imagenAPng(file){
+  return new Promise(function(resolve,reject){
+    var img=new Image();
+    var url=URL.createObjectURL(file);
+    img.onload=function(){
+      try{
+        var w=img.naturalWidth||img.width, h=img.naturalHeight||img.height;
+        var cv=document.createElement('canvas');
+        cv.width=w; cv.height=h;
+        var ctx=cv.getContext('2d');
+        ctx.fillStyle='#ffffff';
+        ctx.fillRect(0,0,w,h);
+        ctx.drawImage(img,0,0,w,h);
+        URL.revokeObjectURL(url);
+        resolve(cv.toDataURL('image/png'));
+      }catch(e){ URL.revokeObjectURL(url); reject(e); }
+    };
+    img.onerror=function(){URL.revokeObjectURL(url);reject(new Error('No se pudo cargar la imagen en un elemento <img>.'));};
+    img.src=url;
+  });
+}
+
 async function leerComprobanteOCR(input){
+  // ARREGLO 286: con varias capturas va a su propio camino, que lee todas y
+  // enseña una lista para revisar antes de guardar.
+  if(input.files && input.files.length>1){
+    var _todas=Array.prototype.slice.call(input.files);
+    input.value='';
+    return _leerVariasCapturas(_todas);
+  }
   var file=input.files[0];
   if(!file) return;
 
@@ -24184,7 +24262,7 @@ async function leerComprobanteOCR(input){
 
   try{
     _paso('Paso 1/4: creando worker (idioma: spa)...');
-    worker = await Tesseract.createWorker('spa', 1, {
+    worker = await _conTiempo(Tesseract.createWorker('spa', 1, {
       logger:function(m){
         var pct=5;
         var st=m.status||'';
@@ -24201,29 +24279,11 @@ async function leerComprobanteOCR(input){
           _ocrUpdateUI('Leyendo imagen... '+Math.round((m.progress||0)*100)+'%',pct);
         }
       }
-    });
+    }), _OCR_ARRANQUE_MS, _MSG_OCR_ARRANQUE);
     _paso('Paso 1/4: ✅ worker creado correctamente.');
 
     _paso('Paso 2/4: normalizando la imagen (redibujando a PNG vía canvas)...');
-    var dataUrl = await new Promise(function(resolve,reject){
-      var img=new Image();
-      var url=URL.createObjectURL(file);
-      img.onload=function(){
-        try{
-          var w=img.naturalWidth||img.width, h=img.naturalHeight||img.height;
-          var cv=document.createElement('canvas');
-          cv.width=w; cv.height=h;
-          var ctx=cv.getContext('2d');
-          ctx.fillStyle='#ffffff';
-          ctx.fillRect(0,0,w,h);
-          ctx.drawImage(img,0,0,w,h);
-          URL.revokeObjectURL(url);
-          resolve(cv.toDataURL('image/png'));
-        }catch(e){ URL.revokeObjectURL(url); reject(e); }
-      };
-      img.onerror=function(){URL.revokeObjectURL(url);reject(new Error('No se pudo cargar la imagen en un elemento <img>.'));};
-      img.src=url;
-    });
+    var dataUrl = await _imagenAPng(file);
     _paso('Paso 2/4: ✅ imagen normalizada, '+Math.round(dataUrl.length/1024)+'KB en base64 (PNG).');
     // Mostrar la imagen procesada tal cual — para confirmar con los ojos que
     // no se dañó/quedó en blanco en el proceso de normalización.
@@ -24233,7 +24293,8 @@ async function leerComprobanteOCR(input){
     _paso('Paso 3/4: enviando a Tesseract para reconocer (modo texto disperso)...');
     var result;
     try{
-      result = await worker.recognize(dataUrl, {tessedit_pageseg_mode:'11'});
+      result = await _conTiempo(worker.recognize(dataUrl, {tessedit_pageseg_mode:'11'}), _OCR_LECTURA_MS,
+        'La imagen tardó más de 90 segundos en leerse. Prueba con una captura más pequeña, o usa 📋 Pegar texto de Binance.');
     }catch(errRec){
       _paso('  detalle crudo del error: '+JSON.stringify(Object.keys(errRec||{}))+' · '+String(errRec));
       throw errRec;
@@ -24277,10 +24338,247 @@ async function leerComprobanteOCR(input){
     _paso('❌ ERROR en: '+(err&&err.name)+' — '+(err&&err.message));
     console.error('[OCR] Error completo:', err);
     var msg=err&&(err.message||err.toString())||'Error desconocido';
-    _ocrUpdateUI(null,-1,null,'Falló · '+(err&&err.name||'Error')+': '+msg);
+    // Un tope vencido se dice con su frase, sin "Falló · Error:" delante.
+    _ocrUpdateUI(null,-1,null,(err&&err.ocrTiempo)?msg:'Falló · '+(err&&err.name||'Error')+': '+msg);
     _mostrarBitacora(err&&err.stack?('stack: '+String(err.stack).substring(0,300)):'');
   }
   input.value='';
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// ARREGLO 286 · VARIAS CAPTURAS A LA VEZ
+// ══════════════════════════════════════════════════════════════════════════════
+// Sus palabras del 15/12: "¿cómo hago para subir varias ventas de USDT y no
+// tener que ir de una en una?". El Excel de Binance no sirve para eso: el
+// historial P2P llega con un día de retraso y las de hoy no están.
+//
+// Cada captura se lee con la MISMA lectura de una sola (_parsearOCR) y se
+// guarda por la MISMA puerta (saveIU, en modo lote). Una segunda manera de
+// leer o de guardar se separaría con el primer cambio (ARREGLOS 97, 101, 119).
+//
+// - Un lector para todas: arrancarlo cuesta segundos y leer es lo de menos.
+// - La lista sale para REVISAR antes de guardar, como el Excel: lo que no
+//   cuadra o ya está registrado nace desmarcado, y lo repetido no se puede
+//   marcar (la puerta no lo guardaría).
+// - Las cuentas se eligen UNA vez por grupo (tipo + moneda): sus cinco ventas
+//   del 15/12 salen de la misma Binance y entran al mismo banco.
+// - Se guardan por hora del comprobante: el id del lote desempata el orden
+//   FIFO cuando la fecha es la misma, y tiene que seguir al reloj.
+var _OCR_MAX_CAPTURAS=20;
+async function _leerVariasCapturas(files){
+  if(typeof Tesseract==='undefined'){
+    _ocrUpdateUI(null,-1,null,'Tesseract no cargó. Verifica tu conexión a internet y recarga la página.');
+    return;
+  }
+  if(files.length>_OCR_MAX_CAPTURAS){
+    alert("Elegiste "+files.length+" capturas. Leo las primeras "+_OCR_MAX_CAPTURAS+"; las demás, en otra tanda.");
+    files=files.slice(0,_OCR_MAX_CAPTURAS);
+  }
+  S._multiIU=null; S._pasteOk=null; S._pasteErr=null;
+  var filas=[], worker=null;
+  try{
+    _ocrUpdateUI('Arrancando el lector de imágenes...',5);
+    worker=await _conTiempo(Tesseract.createWorker('spa', 1, {logger:function(m){
+      if(m.status==='loading language traineddata')
+        _ocrUpdateUI('Descargando datos de idioma... '+Math.round((m.progress||0)*100)+'%',8);
+    }}), _OCR_ARRANQUE_MS, _MSG_OCR_ARRANQUE);
+    for(var i=0;i<files.length;i++){
+      _ocrUpdateUI('Leyendo captura '+(i+1)+' de '+files.length+'...', 10+Math.round(88*i/files.length));
+      var fila={nombre:files[i].name||('captura '+(i+1)), parsed:null, motivo:''};
+      try{
+        var url=await _imagenAPng(files[i]);
+        var res=await _conTiempo(worker.recognize(url,{tessedit_pageseg_mode:'11'}), _OCR_LECTURA_MS, 'tardó más de 90 segundos en leerse');
+        var txt=(res&&res.data&&res.data.text)||'';
+        var pr=txt.trim()?_parsearOCR(txt):null;
+        if(pr && pr.usdt && pr.tasa) fila.parsed=pr;
+        else fila.motivo='no encontré los USDT y la tasa en esta imagen';
+      }catch(e1){ fila.motivo=String(e1&&e1.message||e1); }
+      filas.push(fila);
+    }
+  }catch(err){
+    if(worker){ try{ await worker.terminate(); }catch(e2){} }
+    _ocrUpdateUI(null,-1,null,(err&&err.ocrTiempo)?err.message:'Falló · '+((err&&err.message)||'error desconocido'));
+    return;
+  }
+  try{ await worker.terminate(); }catch(e3){}
+  _ocrUpdateUI(null,-1);
+  _armarMultiIU(filas);
+  R();
+}
+function _monParsed(p){ return p.moneda||(p.tipo==='venta'?'VES':'BRL'); }
+// La cuenta de banco de la última operación de ese tipo y moneda: es la que
+// ella usa. Sin ninguna, vacía y se elige.
+function _ultimaCtaFiatIU(tipo, mon){
+  var campo=tipo==='venta'?'cuentaDestinoId':'cuentaOrigenId';
+  // Los archivados cuentan: una venta gastada entera ya no está en la lista
+  // viva, y es justo la última que hizo. La más nueva por id (Date.now()).
+  var L=(S.inventarioUsdt||[]).concat(S.inventarioUsdt_cerrado||[])
+    .slice().sort(function(x,y){ return (Number(x.id)||0)-(Number(y.id)||0); });
+  for(var i=L.length-1;i>=0;i--){
+    var l=L[i];
+    if(l.tipo!==tipo || (l.moneda||'')!==mon || !l[campo]) continue;
+    var c=(S.cuentas||[]).find(function(x){ return x.id===l[campo]; });
+    if(c && c.activa!==false && c.moneda===mon) return c.id;
+  }
+  return '';
+}
+function _armarMultiIU(filas){
+  // La lista sale en el orden del reloj, como se van a guardar; lo ilegible al final.
+  var _kh=function(fi){ return fi.parsed?((fi.parsed.fecha||"")+" "+(fi.parsed.hora||"")):"~"; };
+  filas=filas.slice().sort(function(a,b){ var x=_kh(a), y=_kh(b); return x<y?-1:x>y?1:0; });
+  var grupos=[], vistas={};
+  filas.forEach(function(fi){
+    var p=fi.parsed; if(!p) return;
+    if(!p.fecha){ var h=new Date(); p.fecha=h.getFullYear()+'-'+String(h.getMonth()+1).padStart(2,'0')+'-'+String(h.getDate()).padStart(2,'0'); }
+    var id=String(p.ordenId||'').trim();
+    fi.ya=id?_loteConOrden(id):null;
+    fi.dup=!!(id && vistas[id]);
+    if(id) vistas[id]=1;
+    var k=p.tipo+'|'+_monParsed(p);
+    var g=grupos.find(function(x){ return x.k===k; });
+    if(!g){
+      var f0=p.tipo==='venta'?{tipo:'venta',monedaVenta:_monParsed(p)}:{tipo:'compra',moneda:_monParsed(p)};
+      g={k:k, tipo:p.tipo, moneda:_monParsed(p), cuentaId:_ctaUsdtDefectoIU(f0), ctaFiat:_ultimaCtaFiatIU(p.tipo,_monParsed(p))};
+      grupos.push(g);
+    }
+    fi.g=grupos.indexOf(g);
+    fi.sel=!!(p.cuadra && !fi.ya && !fi.dup);
+  });
+  S._multiIU={filas:filas, grupos:grupos};
+}
+function _puedeMarcarMulti(fi){ return !!(fi.parsed && !fi.ya && !fi.dup); }
+function _cuantasMulti(){
+  var m=S._multiIU; if(!m) return 0;
+  return m.filas.filter(function(fi){ return fi.sel && _puedeMarcarMulti(fi); }).length;
+}
+function _rotGuardarMulti(){ var n=_cuantasMulti(); return "💾 Guardar "+n+(n===1?" marcada":" marcadas"); }
+// Marcar NO llama a R() (ARREGLO 32): repintar rehace la lista bajo el dedo.
+function _marcarMulti(i, v){
+  var fi=S._multiIU&&S._multiIU.filas[i]; if(!fi) return;
+  fi.sel=!!v && _puedeMarcarMulti(fi);
+  var b=document.getElementById('multi-iu-guardar'); if(b) b.textContent=_rotGuardarMulti();
+}
+function _ctaMulti(g, campo, v){
+  var gr=S._multiIU&&S._multiIU.grupos[g]; if(gr) gr[campo]=v;
+}
+function _descartarMulti(){ S._multiIU=null; R(); }
+// Una captura que no cuadra se revisa sola: pasa al formulario de siempre,
+// con su confirmación, y sale de la lista.
+function _multiAlFormulario(i){
+  var m=S._multiIU, fi=m&&m.filas[i]; if(!fi||!fi.parsed) return;
+  if(!_rellenarDesdePegado(fi.parsed)) return;
+  m.filas.splice(i,1);
+  if(!m.filas.length) S._multiIU=null;
+  R();
+}
+function _htmlMultiIU(){
+  var m=S._multiIU; if(!m) return "";
+  var esc=_escAud;
+  var ctasUsdt=(S.cuentas||[]).filter(function(c){ return c.moneda==='USDT' && c.activa!==false; });
+  var sel=function(lista, actual, g, campo, vacio){
+    return "<select onchange='_ctaMulti("+g+",\""+campo+"\",this.value)' style='width:100%;padding:8px;border-radius:7px;border:1px solid var(--ln);font-size:12px'>"+
+      "<option value=''>"+vacio+"</option>"+
+      lista.map(function(c){ return "<option value='"+esc(c.id)+"'"+(c.id===actual?" selected":"")+">"+esc(c.nombre)+" · "+f2(parseFloat(c.saldo)||0)+" "+c.moneda+"</option>"; }).join("")+
+    "</select>";
+  };
+  var hGr=m.grupos.map(function(g, gi){
+    var usadas=m.filas.filter(function(fi){ return fi.g===gi; }).length;
+    var ctasMon=(S.cuentas||[]).filter(function(c){ return c.moneda===g.moneda && c.activa!==false; });
+    var esV=g.tipo==='venta';
+    var sUsdt="<div style='font-size:11px;color:var(--tx3);margin:6px 0 3px'>"+(esV?"Salen los USDT de":"Entran los USDT en")+"</div>"+sel(ctasUsdt, g.cuentaId, gi, "cuentaId", esV?"— elige la cuenta USDT —":"-- Sin afectar cuenta --");
+    var sFiat="<div style='font-size:11px;color:var(--tx3);margin:6px 0 3px'>"+(esV?"Entran los "+esc(g.moneda)+" en":"Pagas los "+esc(g.moneda)+" desde")+"</div>"+sel(ctasMon, g.ctaFiat, gi, "ctaFiat", "-- Sin afectar cuenta --");
+    return "<div style='background:var(--sup);border:1px solid var(--ln);border-radius:9px;padding:8px 10px;margin-top:8px'>"+
+      "<div style='font-size:12px;font-weight:700'>"+(esV?"⬆️ Ventas":"⬇️ Compras")+" · "+esc(g.moneda)+" · "+usadas+(usadas===1?" captura":" capturas")+"</div>"+
+      (esV?sUsdt+sFiat:sFiat+sUsdt)+"</div>";
+  }).join("");
+  var hFi=m.filas.map(function(fi, i){
+    var p=fi.parsed, puede=_puedeMarcarMulti(fi), linea, estado;
+    if(!p){
+      linea="<b>"+esc(fi.nombre)+"</b>";
+      estado="<span style='color:var(--rj4)'>❌ "+esc(fi.motivo||"no se pudo leer")+" · usa 📋 Pegar texto con esta</span>";
+    } else {
+      var fiat=p.monto?(f2(p.monto)+" "+esc(_monParsed(p))):"";
+      linea="<b>"+(p.tipo==='venta'?"Venta":"Compra")+" · "+f2(p.usdt)+" USDT</b> a "+f4(p.tasa)+(fiat?" · "+fiat:"")+
+        "<br><span style='color:var(--tx3);font-size:11px'>"+esc(_fechaLote(p.fecha))+(p.hora?" "+esc(p.hora):"")+
+        (p.ordenId?" · orden …"+esc(String(p.ordenId).slice(-7)):"")+" · comisión "+f2(p.comision||0)+" USDT</span>";
+      if(fi.ya) estado="<span style='color:var(--avi-tx)'>ya está registrada ("+esc(fi.ya.fecha||"")+") — no se guarda otra vez</span>";
+      else if(fi.dup) estado="<span style='color:var(--avi-tx)'>es la misma orden que otra captura de esta lista</span>";
+      else if(fi.motivo) estado="<span style='color:var(--rj4)'>❌ No se guardó: "+esc(fi.motivo)+"</span>";
+      else if(p.cuadra) estado="<span style='color:var(--ok-cl)'>✅ cuadra</span>";
+      else estado="<span style='color:var(--rj4)'>⚠️ no cuadra con el comprobante</span> <button type='button' onclick='_multiAlFormulario("+i+")' style='margin-left:4px;padding:3px 8px;border-radius:6px;border:1px solid var(--ln);background:var(--sup);font-size:11px;cursor:pointer'>revisarla en el formulario</button>";
+    }
+    return "<label style='display:flex;gap:8px;align-items:flex-start;padding:7px 0;border-top:1px solid var(--ln);font-size:12px;line-height:1.45'>"+
+      "<input type='checkbox' "+(fi.sel&&puede?"checked ":"")+(puede?"":"disabled ")+"onchange='_marcarMulti("+i+",this.checked)' style='margin-top:3px;width:18px;height:18px;flex:0 0 auto'>"+
+      "<span>"+linea+"<br>"+estado+"</span></label>";
+  }).join("");
+  return "<div style='background:var(--card);border:1.5px solid var(--vd3-e);border-radius:10px;padding:10px 12px;margin-top:10px'>"+
+    "<div style='font-size:12.5px;font-weight:800;color:var(--ok-cl)'>📷 "+m.filas.length+" capturas leídas — revisa y guarda</div>"+
+    "<div style='font-size:11px;color:var(--tx3);margin-top:2px'>Lo que no cuadra o ya está registrado sale sin marcar.</div>"+
+    hGr+"<div style='margin-top:8px'>"+hFi+"</div>"+
+    "<div style='display:flex;gap:8px;margin-top:10px'>"+
+      "<button type='button' id='multi-iu-guardar' onclick='_guardarMultiIU()' style='flex:2;padding:11px;background:var(--vd3-e);color:var(--sobre-color);border:none;border-radius:9px;font-size:13px;font-weight:800;cursor:pointer'>"+_rotGuardarMulti()+"</button>"+
+      "<button type='button' onclick='_descartarMulti()' style='flex:1;padding:11px;background:transparent;color:var(--tx2);border:1px solid var(--ln);border-radius:9px;font-size:12px;cursor:pointer'>Descartar</button>"+
+    "</div></div>";
+}
+function _guardarMultiIU(){
+  if(!permisoEdicion()){ alert("No tienes permiso para guardar."); return; }
+  var m=S._multiIU; if(!m) return;
+  var sel=m.filas.filter(function(fi){ return fi.sel && _puedeMarcarMulti(fi); });
+  if(!sel.length){ alert("No hay ninguna captura marcada."); return; }
+  var faltaCta=m.grupos.filter(function(g, gi){
+    return g.tipo==='venta' && !_ctaUsdtValidaIU(g.cuentaId) && sel.some(function(fi){ return fi.g===gi; });
+  });
+  if(faltaCta.length){ alert("⚠️ Elige de qué cuenta USDT salen las ventas en "+faltaCta.map(function(g){return g.moneda;}).join(" y ")+". No se guardó nada."); return; }
+  var nom=function(id){ var c=(S.cuentas||[]).find(function(x){return x.id===id;}); return c?c.nombre:"(sin cuenta)"; };
+  var txt=m.grupos.map(function(g, gi){
+    var las=sel.filter(function(fi){ return fi.g===gi; }); if(!las.length) return "";
+    var u=0, fi_=0; las.forEach(function(fi){ u+=parseFloat(fi.parsed.usdt)||0; fi_+=parseFloat(fi.parsed.monto)||0; });
+    if(g.tipo==='venta'){
+      var hay=_saldoCtaUsdt(g.cuentaId), falta=u-hay;
+      return "• "+las.length+(las.length===1?" venta":" ventas")+": salen "+f2(u)+" USDT de "+nom(g.cuentaId)+" (tiene "+f2(hay)+")"+
+        "\n   y entran "+f2(fi_)+" "+g.moneda+" en "+nom(g.ctaFiat)+
+        (falta>0.0001?"\n   Faltan "+f2(falta)+" USDT: los traspaso desde otra cuenta, venta por venta.":"");
+    }
+    return "• "+las.length+(las.length===1?" compra":" compras")+": "+f2(u)+" USDT a "+nom(g.cuentaId)+
+      "\n   pagando "+f2(fi_)+" "+g.moneda+" desde "+nom(g.ctaFiat);
+  }).filter(Boolean).join("\n\n");
+  if(!confirm("Vas a registrar "+sel.length+(sel.length===1?" operación":" operaciones")+":\n\n"+txt+"\n\n¿Es correcto?")) return;
+  // Por hora del comprobante: el id del lote tiene que seguir al reloj.
+  sel.sort(function(a,b){
+    var ka=(a.parsed.fecha||"")+" "+(a.parsed.hora||""), kb=(b.parsed.fecha||"")+" "+(b.parsed.hora||"");
+    return ka<kb?-1:ka>kb?1:0;
+  });
+  var nIUAntes=S.nIU, L={err:[], avisos:[], trasp:[]}, ok=0;
+  _IU_LOTE=L;
+  try{
+    sel.forEach(function(fi){
+      var p=fi.parsed, g=m.grupos[fi.g], esV=p.tipo==='venta';
+      S.nIU={fecha:p.fecha, hora:p.hora||"", tipo:p.tipo,
+        moneda:esV?(nIUAntes.moneda||"BRL"):_monParsed(p), monedaVenta:esV?_monParsed(p):(nIUAntes.monedaVenta||"VES"),
+        montOrigen:esV?"":(p.monto||""), bsRecibidos:esV?(p.monto||""):"",
+        usdt:p.usdt, tasa:p.tasa, comision:(p.comision!==undefined?p.comision:COM()),
+        plataforma:p.plataforma||"Binance P2P", ordenId:p.ordenId||"",
+        cuentaId:g.cuentaId||"", _ctaTocada:true,
+        cuentaOrigenId:esV?"":(g.ctaFiat||""), cuentaDestinoId:esV?(g.ctaFiat||""):""};
+      // Sin origenBs: saveIU lo da por "empresa", que es lo que marca el
+      // formulario por omisión (ARREGLO 162).
+      var n0=L.err.length;
+      if(saveIU()===true){ fi.guardada=true; ok++; }
+      else fi.motivo=L.err.slice(n0).join(" ")||"no se guardó";
+    });
+  } finally {
+    _IU_LOTE=null;
+    S.nIU=nIUAntes;
+  }
+  m.filas=m.filas.filter(function(fi){ return !fi.guardada; });
+  if(!m.filas.length) S._multiIU=null;
+  if(ok) saveData();
+  R();
+  var fall=sel.filter(function(fi){ return !fi.guardada; });
+  alert((ok?"✅ Guardé "+ok+(ok===1?" operación.":" operaciones."):"No se guardó ninguna.")+
+    (L.trasp.length?"\n\n↔️ Traspasé "+L.trasp.join(" · ")+" para cubrir las ventas. Lo ves en Balance de Cuentas.":"")+
+    (L.avisos.length?"\n\n⚠️ "+L.avisos.join("\n\n⚠️ "):"")+
+    (fall.length?"\n\n"+fall.length+(fall.length===1?" no se guardó y sigue":" no se guardaron y siguen")+" en la lista con el motivo.":""));
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -40454,9 +40752,11 @@ function rInventarioUsdt(){
         "<div style='font-size:11.5px;color:rgba(74,222,100,.6);margin-bottom:10px'>📱 iPhone: mantén el texto en la captura → Copiar · Android: Google Lens → Seleccionar texto</div>"+
         "<button type='button' onclick='_abrirPegado()' style='width:100%;padding:12px;background:var(--vd3-e);color:var(--sobre-color);border:none;border-radius:9px;font-size:13px;font-weight:800;cursor:pointer'>📋 Pegar texto de Binance</button>"+
         "<div style='display:flex;align-items:center;gap:8px;margin:10px 0'><div style='flex:1;height:1px;background:rgba(74,222,100,.2)'></div><span style='font-size:10.5px;color:rgba(74,222,100,.5)'>O DIRECTO DESDE UNA FOTO</span><div style='flex:1;height:1px;background:rgba(74,222,100,.2)'></div></div>"+
-        "<input type='file' accept='image/*' id='ocr-file-input' style='display:none' onchange='leerComprobanteOCR(this)'>"+
-        "<button type='button' onclick='document.getElementById(\"ocr-file-input\").click()' style='width:100%;padding:12px;background:transparent;color:var(--ok-cl);border:1.5px solid var(--vd3-e);border-radius:9px;font-size:13px;font-weight:800;cursor:pointer'>📷 Leer captura o foto del comprobante</button>"+
-        "<div id='ocr-status-box' style='margin-top:8px'></div>"+
+        "<input type='file' accept='image/*' multiple id='ocr-file-input' style='display:none' onchange='leerComprobanteOCR(this)'>"+
+        "<button type='button' onclick='document.getElementById(\"ocr-file-input\").click()' style='width:100%;padding:12px;background:transparent;color:var(--ok-cl);border:1.5px solid var(--vd3-e);border-radius:9px;font-size:13px;font-weight:800;cursor:pointer'>📷 Leer capturas del comprobante</button>"+
+        "<div style='font-size:11px;color:rgba(74,222,100,.6);margin-top:5px'>Puedes elegir varias a la vez: salen en una lista para revisar y se guardan juntas.</div>"+
+        "<div id='ocr-status-box' style='margin-top:8px'>"+(_OCR_PROG?_htmlOcrProg(_OCR_PROG.status,_OCR_PROG.pct):"")+"</div>"+
+        _htmlMultiIU()+
         "<div style='display:flex;align-items:center;gap:8px;margin:10px 0'><div style='flex:1;height:1px;background:rgba(74,222,100,.2)'></div><span style='font-size:10.5px;color:rgba(74,222,100,.5)'>O EL EXCEL DE BINANCE, DE GOLPE</span><div style='flex:1;height:1px;background:rgba(74,222,100,.2)'></div></div>"+
         "<input type='file' accept='.xlsx,.xls' multiple id='bin-file-input' style='display:none' onchange='_binElegirArchivos(this)'>"+
         "<button type='button' onclick='document.getElementById(\"bin-file-input\").click()' style='width:100%;padding:12px;background:var(--fondo-osc);color:var(--sobre-color);border:none;border-radius:9px;font-size:13px;font-weight:800;cursor:pointer'>📥 Importar el Excel de Binance</button>"+

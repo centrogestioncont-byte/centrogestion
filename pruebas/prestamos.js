@@ -6832,7 +6832,9 @@ console.log("\n— FASE 2: la cuenta madre —");
     const m = csp.match(new RegExp(x[0] + " ([^;]+)"));
     ok(!!m, "el candado dice " + x[1]);
     if (!m) return;
-    ok(!/[\s]\*|\shttps:(\s|$)|unsafe-eval/.test(" " + m[1]),
+    // 'wasm-unsafe-eval' (ARREGLO 286) deja compilar WebAssembly, no eval():
+    // lo que se prohíbe es 'unsafe-eval' a secas.
+    ok(!/[\s]\*|\shttps:(\s|$)|\s'unsafe-eval'/.test(" " + m[1]),
        x[0] + " sin comodines: " + m[1].trim().slice(0, 60));
   });
 
@@ -6849,6 +6851,61 @@ console.log("\n— FASE 2: la cuenta madre —");
   ok(/base-uri 'self'/.test(csp), "ni cambiarle la base a los enlaces");
 }
 
+
+// ── ARREGLO 286: el lector de capturas, y varias a la vez ─────────────────
+// Desde el ARREGLO 104 el candado no dejaba compilar WebAssembly y Tesseract
+// se quedaba en "Iniciando..." para siempre, sin un error. Reproducido en
+// Chromium con su _headers y Tesseract 5.1.1: con 'wasm-unsafe-eval' lee sus
+// capturas del 15/12 al céntimo.
+{
+  const CAB = fs.readFileSync(__dirname + "/../_headers", "utf8");
+  const ss = (CAB.match(/script-src ([^;]+)/) || [])[1] || "";
+  ok(/'wasm-unsafe-eval'/.test(ss), "el candado deja arrancar el lector de imágenes ('wasm-unsafe-eval')");
+  ok(!/(^|\s)'unsafe-eval'/.test(ss), "y sigue sin dejar eval() de texto");
+
+  const leer = sinComentarios(sacarFuncion("leerComprobanteOCR"));
+  ok(/await _conTiempo\(Tesseract\.createWorker\(/.test(leer) && /_OCR_ARRANQUE_MS, _MSG_OCR_ARRANQUE\)/.test(leer),
+     "si el lector no arranca, lo dice a los 40 s en vez de quedarse en «Iniciando...»");
+  ok(/_conTiempo\(worker\.recognize\(/.test(leer), "y leer una imagen también tiene tope");
+  ok(/input\.files\.length>1/.test(leer) && /_leerVariasCapturas\(/.test(leer),
+     "con varias capturas va a su camino");
+  ok(/id='ocr-file-input'/.test(HTML) && /accept='image\/\*' multiple id='ocr-file-input'/.test(HTML),
+     "el botón deja elegir varias imágenes");
+
+  const varias = sinComentarios(sacarFuncion("_leerVariasCapturas"));
+  ok((varias.match(/Tesseract\.createWorker\(/g) || []).length === 1 &&
+     varias.indexOf("Tesseract.createWorker(") < varias.indexOf("for("),
+     "un solo lector para todas, arrancado fuera del bucle");
+  ok(/_parsearOCR\(txt\)/.test(varias) && /_imagenAPng\(/.test(varias),
+     "y cada captura se lee con la misma lectura de una sola");
+  ok(/_conTiempo\(Tesseract\.createWorker/.test(varias), "con el mismo tope de arranque");
+
+  const gm = sinComentarios(sacarFuncion("_guardarMultiIU"));
+  ok(/saveIU\(\)===true/.test(gm), "cada captura se guarda por saveIU, la misma puerta");
+  ok(/_IU_LOTE=L;/.test(gm) && /finally\s*\{\s*_IU_LOTE=null;/.test(gm),
+     "el modo lote se apaga siempre, salga bien o falle");
+  ok(/sel\.sort\(/.test(gm) && gm.indexOf("sel.sort(") < gm.indexOf("saveIU()"),
+     "se guardan por hora del comprobante");
+  ok(/_ctaUsdtValidaIU\(g\.cuentaId\)/.test(gm), "y una venta sin cuenta de USDT no se guarda en lote tampoco");
+
+  const sv = sinComentarios(sacarFuncion("saveIU"));
+  ok(/if\(!_IU_LOTE && !confirm\("Vas a registrar:\\n\\nCOMPRA/.test(sv) &&
+     /if\(!_IU_LOTE && !confirm\("Vas a registrar:\\n\\nVENTA/.test(sv),
+     "en lote no pregunta una por una lo que ya preguntó para todas");
+  ok(/if\(_desc && _IU_LOTE\)\{[^}]*return;/.test(sv), "un descuadre en lote NO se guarda");
+  ok(/if\(_yaEsta && _IU_LOTE\)\{[^}]*return;/.test(sv), "ni una orden ya registrada");
+  ok(/_cubrirUsdtParaVenta\(f, usdt, _IU_LOTE\?_IU_LOTE\.avisos:undefined\)/.test(sv),
+     "el traspaso automático también corre en lote");
+  ok(!/id:Date\.now\(\),tipo:"(compra|venta)"/.test(sv) && (sv.match(/id:_idLoteNuevo\(\)/g)||[]).length === 2,
+     "dos lotes del mismo milisegundo no comparten id");
+  ok(/if\(_IU_LOTE\) return true;/.test(sv) && /return true;\s*\}\s*$/.test(sv), "y dice si guardó");
+
+  ok(!/\bR\(\)/.test(sinComentarios(sacarFuncion("_marcarMulti"))) &&
+     !/\bR\(\)/.test(sinComentarios(sacarFuncion("_ctaMulti"))),
+     "marcar una captura o elegir la cuenta no repinta (ARREGLO 32)");
+  ok(/_htmlMultiIU\(\)\+/.test(HTML), "la lista sale en el panel");
+  ok(/_OCR_PROG\?_htmlOcrProg\(/.test(HTML), "y el progreso sobrevive al repintado del sondeo");
+}
 
 // ── PASO 3: lo que el servidor NO dejo guardar se DICE ───────────────────
 //
