@@ -7696,3 +7696,31 @@ ninguna pantalla y la conciliación cantaba "te faltan" lo pagado.
 
 **Lo que NO repara:** si la cuota ya se pagó antes de v367 sale el aviso
 amarillo del 153 en Egresos: pulsar **Mover a Gastos personales**.
+
+---
+
+## La orden Spot de Binance se lee por su propio camino (ARREGLO 285)
+
+Desde el 15/12 compra USDT con una orden límite en el par USDT/BRL, no por
+P2P. Pegada o leída de la captura, la v369 sacaba **0,173 USDT a 1.000,75**
+y bajaba **173 BRL** de la cuenta: tomaba la comisión por la cantidad, el
+«Monto» (que son USDT) por los reales, y no encontraba el número de orden
+(9 cifras, el del P2P tiene 20).
+
+- **`_esOrdenSpot()` decide antes que el P2P y la conversión** («Completado/
+  Monto», «Promedio / Precio», «Limit Order», «Detalles del Trade»), y
+  `_parsearSpot()` saca cada dato de su sitio: USDT = lo **completado**, tasa =
+  el **promedio**, fiat = el **Total**, comisión = la primera de la orden (las
+  de abajo son por trade), número de orden, fecha **y hora**, plataforma
+  «Binance Spot».
+- **Se comprueba solo: Total = completado × promedio.** Si el lector de la
+  imagen pone las etiquetas a un lado y los valores al otro, las parejas «a / b»
+  siguen el orden de sus etiquetas. Lo que no cuadra sale ⚠️.
+- **La comisión de compra es en USDT** y no puede pasar del 2 % de lo comprado
+  (un «+173 USDT» arriba de la pantalla no es la comisión). **En una venta la
+  cobra en la moneda que entra**: lo recibido es Total − comisión, y la
+  comisión pasa a USDT con la misma tasa, así el lote cuadra como una venta P2P.
+- **La hora del comprobante pasa al formulario**, en Spot y también en P2P
+  («Hora de creación»). Antes ponía la hora de cuando se pegaba.
+- El P2P y la conversión no cambian; `pruebas/prestamos.js` lo fija con sus
+  dos órdenes del 15/12, la venta P2P del mismo día y el texto desordenado.
