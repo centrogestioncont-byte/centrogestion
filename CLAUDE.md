@@ -7806,3 +7806,25 @@ en blanco el `<img>` (lo que hacía v371): v371 falla y v372 la lee por el
 bitmap; dibujando en blanco las dos, v372 lo dice con su nombre. Si en su
 teléfono sigue fallando, la bitácora de una sola captura dice ya qué forma se
 probó y qué salió.
+
+---
+
+## El aviso de cuenta en negativo se pliega, y una cuenta puede ser una DEUDA (ARREGLO 288)
+
+Sus palabras del 20/12, con DEUDA PAPA USDT en −536,54: *"me gustaría que no se
+viera así sino una lista desplegable, ese aviso me abarca casi toda la
+pantalla"*. Medido a 412 px: 170 px → 45 plegado.
+
+- **Lo urgente no se pliega**: cada cuenta sale en su línea con nombre y monto.
+  Se pliega la explicación (`_verAvisoNeg`, por id, sin `R()`), y lo abierto
+  vive en `S._negAbierto` para sobrevivir al sondeo de 8 s (ARREGLO 165).
+- **📕 en Configuración (`toggleCuentaDeuda`)** marca una cuenta donde apunta lo
+  que DEBE (su papá le dio 580.000 Bs y ella le guarda 536,54 USDT):
+  - `_esCtaDeuda()` hace que `_saldoConProblema` dé falso: no sale en el aviso,
+    se pinta en ámbar con «📕 debes», como la tarjeta (ARREGLO 95);
+  - **sigue restando del capital**: se lo debe;
+  - a una deuda el lote no viaja (como a la tarjeta, ARREGLO 255), y si es de
+    USDT el inventario no le pisa el saldo (`sincronizarSaldosUsdt`);
+  - no mueve ningún saldo; la marca viaja dentro de la cuenta con su `_mod`.
+- Una tarjeta, personal, reserva, madre o caixinha no se marca como deuda, y una
+  tarjeta con la marca sigue mandando su límite.

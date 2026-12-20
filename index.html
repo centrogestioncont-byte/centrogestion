@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261215_v372";
+var APP_VERSION = "20261220_v373";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -5068,8 +5068,13 @@ function _saldoAManoInfo(c){
 // puedo darle ese botón y se me dañan los saldos". Para quitar un override,
 // escribe el saldo real a mano (updateCuentaSaldo); con v270 (ARREGLO 188)
 // el cambio marca _mod y la fusion no lo revierte.
+// ARREGLO 288: una cuenta marcada "es una deuda" (DEUDA PAPA USDT, del 20/12)
+// guarda lo que ella DEBE. Su negativo es el dato, no un descuadre, así que no
+// es un problema nunca: no tiene límite que pasarse, a diferencia de la tarjeta.
+function _esCtaDeuda(c){ return !!(c && c.esDeuda && !c.esTarjeta); }
 function _saldoConProblema(c){
   if(!c) return false;
+  if(_esCtaDeuda(c)) return false;
   if(c.esTarjeta){
     var lim=parseFloat(c.limiteTarjeta)||0;
     return lim>0 && _deudaTarjeta(c)>lim;
@@ -5082,6 +5087,7 @@ function _saldoConProblema(c){
 // 95: una deuda tampoco se pinta como dinero).
 function _notaSaldoCuenta(c, textoProblema){
   if(!c) return "";
+  if(_esCtaDeuda(c)){ var dd=_deudaTarjeta(c); return dd>0 ? " \ud83d\udcd5 debes "+f2(dd) : ""; }
   if(c.esTarjeta){
     if(_saldoConProblema(c)) return " \u26a0\ufe0f pasada del l\u00edmite";
     var d=_deudaTarjeta(c);
@@ -5094,7 +5100,7 @@ function _notaSaldoCuenta(c, textoProblema){
 // existe, se queda con lo que hay y se lee como una cuenta normal.
 function _cuentaDeFoto(sc){
   var c=(S.cuentas||[]).find(function(x){return String(x.id)===String(sc&&sc.cuentaId);});
-  return c ? {saldo:sc.saldo, esTarjeta:c.esTarjeta, limiteTarjeta:c.limiteTarjeta} : sc;
+  return c ? {saldo:sc.saldo, esTarjeta:c.esTarjeta, limiteTarjeta:c.limiteTarjeta, esDeuda:c.esDeuda} : sc;
 }
 function _cuentasEnNegativo(){
   // ARREGLO 119: las tarjetas se siguen quedando fuera de ESTE aviso —el de
@@ -5105,25 +5111,43 @@ function _cuentasEnNegativo(){
     return _saldoConProblema(c);
   });
 }
+// ARREGLO 288: plegable. Sus palabras del 20/12, con DEUDA PAPA USDT en
+// negativo: "me gustaría que no se viera así sino una lista desplegable, ese
+// aviso me abarca casi toda la pantalla". Ocupaba ~330 px en su teléfono.
+// - Lo urgente NO se pliega: cada cuenta sale en su línea con su nombre y su
+//   monto, siempre. Lo que se pliega es la explicación, que se lee una vez.
+// - Abierto/cerrado vive en S (S._negAbierto): el sondeo de cada 8 s repinta
+//   la pestaña, y guardado solo en el DOM se cerraría solo (ARREGLO 165).
+// - Abrir no llama a R() (ARREGLO 32): cambia el display por su id.
+function _rotAvisoNeg(){ return S._negAbierto ? "ocultar \u25b4" : "ver \u25be"; }
+function _verAvisoNeg(){
+  S._negAbierto=!S._negAbierto;
+  var el=document.getElementById("neg-explic"); if(el) el.style.display=S._negAbierto?"block":"none";
+  var b=document.getElementById("neg-btn"); if(b) b.textContent=_rotAvisoNeg();
+}
 function _htmlAvisoSaldoNegativo(){
   var malas=_cuentasEnNegativo();
   if(!malas.length) return "";
-  return "<div style='background:var(--mal-sup);border-bottom:2px solid var(--mal-ln);padding:10px 14px'>"+
-    "<div style='background:var(--sup);border:1.5px solid var(--mal-ln);border-radius:9px;padding:9px 11px'>"+
-      "<div style='font-size:13px;font-weight:800;color:var(--mal)'>⚠️ "+
-        (malas.length===1?"Una cuenta está en negativo":"Hay "+malas.length+" cuentas en negativo")+"</div>"+
-      "<div style='font-size:11px;color:var(--tx2b);margin-top:3px;line-height:1.55'>"+
-        "Eso en un banco no existe. O falta registrar algo que entró, o sobra algo que salió."+
-        "</div>"+
-      malas.map(function(c){
-        return "<div style='font-size:11.5px;color:var(--tx2);margin-top:4px;display:flex;justify-content:space-between;gap:10px'>"+
-          "<span>"+_escAud(c.nombre)+"</span>"+
-          "<b style='color:var(--mal);white-space:nowrap'>−"+c.moneda+" "+f2(Math.abs(parseFloat(c.saldo)||0))+"</b></div>";
+  return "<div style='background:var(--mal-sup);border-bottom:2px solid var(--mal-ln);padding:6px 10px'>"+
+    "<div style='background:var(--sup);border:1.5px solid var(--mal-ln);border-radius:9px;padding:6px 10px'>"+
+      malas.map(function(c,i){
+        return "<div style='display:flex;align-items:center;gap:8px;font-size:12px;"+(i?"margin-top:4px;":"")+"'>"+
+          "<span style='flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--mal);font-weight:800'>\u26a0\ufe0f "+_escAud(c.nombre)+"</span>"+
+          "<b style='color:var(--mal);white-space:nowrap'>\u2212"+c.moneda+" "+f2(Math.abs(parseFloat(c.saldo)||0))+"</b>"+
+          (i===0?"<button type='button' id='neg-btn' onclick='_verAvisoNeg()' style='background:none;border:none;color:var(--tx2b);font-size:11px;font-weight:700;cursor:pointer;padding:2px 0 2px 4px;white-space:nowrap'>"+_rotAvisoNeg()+"</button>":"")+
+          "</div>";
       }).join("")+
-      "<div style='font-size:10.5px;color:var(--tx3);margin-top:8px;line-height:1.55'>"+
-        "Si la pagaste con la <b>tarjeta de crédito</b>, la salida va de la tarjeta, no de esta cuenta. "+
-        "<b>No lo arregles escribiendo el saldo</b>: eso cuadra la pantalla y borra la pista."+
-        "</div>"+
+      "<div id='neg-explic' style='display:"+(S._negAbierto?"block":"none")+"'>"+
+        "<div style='font-size:11px;color:var(--tx2b);margin-top:6px;line-height:1.55'>"+
+          (malas.length===1?"Esta cuenta est\u00e1 en negativo":"Estas "+malas.length+" cuentas est\u00e1n en negativo")+
+          ", y eso en un banco no existe. O falta registrar algo que entr\u00f3, o sobra algo que sali\u00f3."+
+          "</div>"+
+        "<div style='font-size:10.5px;color:var(--tx3);margin-top:6px;line-height:1.55'>"+
+          "Si la pagaste con la <b>tarjeta de cr\u00e9dito</b>, la salida va de la tarjeta, no de esta cuenta. "+
+          "Si es una cuenta donde apuntas lo que <b>debes</b>, m\u00e1rcala como deuda en Configuraci\u00f3n (\ud83d\udcd5) y deja de salir aqu\u00ed. "+
+          "<b>No lo arregles escribiendo el saldo</b>: eso cuadra la pantalla y borra la pista."+
+          "</div>"+
+      "</div>"+
     "</div></div>";
 }
 
@@ -7022,7 +7046,7 @@ function toggleCuentaCaixinha(cid){
   var c=(S.cuentas||[]).find(function(x){return String(x.id)===String(cid);});
   if(!c) return;
   if(!c.esCaixinha){
-    if(c.esPersonal||c.esTarjeta||c.esMadre){
+    if(c.esPersonal||c.esTarjeta||c.esMadre||c.esDeuda){
       alert("Una cuenta personal, tarjeta o madre no puede ser la caixinha: la caixinha es de la empresa y no se usa para operar."); return; }
     var ya=_cuentaCaixinha();
     if(ya){ alert("Ya tienes una caixinha: \""+ya.nombre+"\". Quítale la marca primero."); return; }
@@ -9259,7 +9283,7 @@ function _moverLotesTraspaso(tr, cO, cD, monto){
   // tarjeta lo gastaría como si fueran reales suyos y tomaría su tasa.
   // Lo consumido sigue en tr._lotesConsumidos: borrar el traspaso lo devuelve
   // al origen, igual que cualquier otro.
-  if(cD.esTarjeta) return;
+  if(cD.esTarjeta||_esCtaDeuda(cD)) return;   // ARREGLO 288: a una deuda tampoco
   if(!S.inventarioUsdt) S.inventarioUsdt=[];
   (cl.ventas||[]).forEach(function(v){
     var bs=Math.round((parseFloat(v.bs)||0)*100)/100;
@@ -10219,8 +10243,8 @@ function toggleCuentaTarjeta(cid){
   var c=(S.cuentas||[]).find(function(x){return x.id===cid;});
   if(!c) return;
   if(!c.esTarjeta){
-    if(c.esPersonal||c.esReserva||c.esMadre){
-      alert("Una cuenta personal, de reserva o madre no puede ser una tarjeta de crédito."); return;
+    if(c.esPersonal||c.esReserva||c.esMadre||c.esDeuda){
+      alert("Una cuenta personal, de reserva, madre o marcada como deuda no puede ser una tarjeta de crédito."); return;
     }
     var t=prompt("💳 Marcar \""+c.nombre+"\" como TARJETA DE CRÉDITO.\n\n"+
       "Su saldo pasa a leerse como DEUDA: lo que debes, no lo que tienes.\n\n"+
@@ -10237,6 +10261,34 @@ function toggleCuentaTarjeta(cid){
   }
   c._mod=Date.now();
   logAudit("CUENTA_TARJETA",c.nombre+" → esTarjeta="+c.esTarjeta+(c.esTarjeta?" (límite "+f2(c.limiteTarjeta||0)+")":""));
+  saveData();R();
+}
+// ARREGLO 288: una cuenta donde apunta lo que DEBE a alguien (su papá le dio
+// 580.000 Bs y ella le guarda 536,54 USDT). Lo que hace la marca, y nada más:
+// - el negativo deja de ser alarma (_saldoConProblema) y se lee "debes", en
+//   ámbar, como la tarjeta (ARREGLO 95: una deuda no se pinta como dinero);
+// - SIGUE contando en el capital, en negativo: se lo debe;
+// - a una deuda el lote no viaja (como a la tarjeta, ARREGLO 255): pagarla es
+//   que el dinero sale, no que cambia de cuenta;
+// - si es de USDT, el inventario no le pisa el saldo (sincronizarSaldosUsdt).
+// No mueve ningún saldo. Viaja dentro de la cuenta: sin clave nueva.
+function toggleCuentaDeuda(cid){
+  var c=(S.cuentas||[]).find(function(x){return String(x.id)===String(cid);});
+  if(!c) return;
+  if(!c.esDeuda){
+    if(c.esTarjeta||c.esPersonal||c.esReserva||c.esMadre||c.esCaixinha){
+      alert("Una tarjeta, una cuenta personal, de reserva, madre o la caixinha no se puede marcar como deuda."); return;
+    }
+    if(!confirm("\ud83d\udcd5 Marcar \""+c.nombre+"\" como una DEUDA.\n\n"+
+      "Su saldo en negativo pasa a leerse como lo que DEBES, no como un error: deja de salir en el aviso de cuenta en negativo.\n\n"+
+      "Sigue restando de tu capital, porque se lo debes. No se mueve ning\u00fan saldo.\n\n\u00bfConfirmar?")) return;
+    c.esDeuda=true;
+  } else {
+    if(!confirm("Quitar la marca de deuda a \""+c.nombre+"\".\n\nUn negativo volver\u00e1 a salir como aviso.\n\n\u00bfConfirmar?")) return;
+    c.esDeuda=false;
+  }
+  c._mod=Date.now();
+  logAudit("CUENTA_DEUDA",c.nombre+" \u2192 esDeuda="+c.esDeuda);
   saveData();R();
 }
 function editarLimiteTarjeta(cid){
@@ -13415,7 +13467,7 @@ function _usdtDeRecargo(monto,mon){
 }
 // Pregunta en qué cuenta entró, entre las de la moneda del recargo.
 function _elegirCuentaRecargo(mon,sugerida){
-  var ctas=(S.cuentas||[]).filter(function(x){return x.activa!==false&&x.moneda===mon&&!x.esPersonal&&!x.esTarjeta&&!x.esReserva;});
+  var ctas=(S.cuentas||[]).filter(function(x){return x.activa!==false&&x.moneda===mon&&!x.esPersonal&&!x.esTarjeta&&!x.esReserva&&!x.esDeuda;});
   if(sugerida){
     var s=ctas.find(function(x){return x.id===sugerida;});
     if(s) return s.id;
@@ -21031,6 +21083,7 @@ function rConfigAdmin(){
       // -es lo que debe-, asi que no se pinta como alarma. Lo que si avisa ahi
       // es pasarse del limite, que es otra cosa y tiene su propia guardia.
       var esTj=!!c.esTarjeta, deuda=_deudaTarjeta(c);
+      var esDeu=_esCtaDeuda(c);         // ARREGLO 288: se pinta como la tarjeta
       var isNeg=_saldoConProblema(c);   // ARREGLO 119: la puerta única
       // ARREGLO 121: el limite tambien se usaba sin declararlo. Ver el comentario
       // de rInventarioUsdt: esto tiraba un ReferenceError y dejaba Configuracion
@@ -21077,9 +21130,9 @@ function rConfigAdmin(){
           // ARREGLO 95: en una tarjeta la cifra grande NO puede salir como
           // dinero. Sin esto una deuda de 652,68 se pintaba en verde y sin
           // signo, exactamente igual que un saldo a favor de 652,68.
-          "<div style=\'background:"+(isNeg?"var(--mal-sup)":esTj?"var(--am6)":cfg.bg)+";border-radius:8px;padding:5px 9px;text-align:right;min-width:75px\'>"+
-            "<div style=\'font-size:15px;font-weight:800;color:"+(isNeg?"var(--mal)":esTj?"var(--am3)":cfg.color)+"\'>"+((isNeg||(esTj&&deuda>0))?"−":"")+f2(Math.abs(saldo))+"</div>"+
-            "<div style=\'font-size:10.5px;color:var(--tx4);font-weight:600\'>"+(esTj&&deuda>0?"debes "+mon:mon)+"</div>"+
+          "<div style=\'background:"+(isNeg?"var(--mal-sup)":(esTj||esDeu)?"var(--am6)":cfg.bg)+";border-radius:8px;padding:5px 9px;text-align:right;min-width:75px\'>"+
+            "<div style=\'font-size:15px;font-weight:800;color:"+(isNeg?"var(--mal)":(esTj||esDeu)?"var(--am3)":cfg.color)+"\'>"+((isNeg||((esTj||esDeu)&&deuda>0))?"−":"")+f2(Math.abs(saldo))+"</div>"+
+            "<div style=\'font-size:10.5px;color:var(--tx4);font-weight:600\'>"+((esTj||esDeu)&&deuda>0?"debes "+mon:mon)+"</div>"+
           "</div>"+
         "</div>"+
         "<div style=\'background:var(--sup2g);border-radius:100px;height:5px;margin-bottom:10px;overflow:hidden\'>"+
@@ -21128,6 +21181,9 @@ function rConfigAdmin(){
           })()+
           "<button onclick=\'"+(c.esTarjeta?"editarLimiteTarjeta":"toggleCuentaTarjeta")+"(\""+c.id+"\")\' title=\'"+(c.esTarjeta?"Tarjeta de credito - click para cambiar el limite":"Marcar como tarjeta de credito (su saldo es lo que debes)")+"\' "+
             "style=\'padding:6px 9px;border:1.5px solid "+(c.esTarjeta?"var(--am4)":"var(--gr6-d)")+";border-radius:8px;font-size:12px;cursor:pointer;background:"+(c.esTarjeta?"var(--am6)":"var(--gr6-c)")+"\'>&#128179;</button>"+
+          // ARREGLO 288 · cuenta donde apunta lo que debe (sale de toggleCuentaDeuda)
+          "<button onclick=\'toggleCuentaDeuda(\""+c.id+"\")\' title=\'"+(c.esDeuda?"Cuenta de deuda (su saldo es lo que debes) — click para quitar marca":"Marcar como deuda: su saldo es lo que le debes a alguien")+"\' "+
+            "style=\'padding:6px 9px;border:1.5px solid "+(c.esDeuda?"var(--am4)":"var(--gr6-d)")+";border-radius:8px;font-size:12px;cursor:pointer;background:"+(c.esDeuda?"var(--am6)":"var(--gr6-c)")+"\'>📕</button>"+
           "<button onclick=\'toggleCuentaCaixinha(\""+c.id+"\")\' title=\'"+(c.esCaixinha?"Caixinha de la ganancia — click para quitar marca":"Marcar como la caixinha donde apartas la ganancia del mes")+"\' "+
             "style=\'padding:6px 9px;border:1.5px solid "+(c.esCaixinha?"var(--vd4-j1)":"var(--gr6-d)")+";border-radius:8px;font-size:12px;cursor:pointer;background:"+(c.esCaixinha?"var(--vd6-c)":"var(--gr6-c)")+"\'>📦</button>"+
           "<button onclick=\'toggleCuentaMadre(\""+c.id+"\")\' title=\'"+(c.esMadre?"Cuenta madre — click para quitar marca":"Marcar como cuenta madre: aquí caen los "+c.moneda+" de tus compras y ventas de USDT")+"\' "+
@@ -22480,10 +22536,10 @@ function rCapitalTotal(){
           // no es un saldo —no la puede gastar— así que va en ámbar y con
           // palabras, igual que ya se hizo en Inventario USDT.
           "<div style='font-size:13px;font-weight:800;color:"+
-            (isNeg?"var(--mal)":(item.esTarjeta&&_deudaTarjeta(item)>0)?"var(--avi)":"var(--ok)")+
+            (isNeg?"var(--mal)":((item.esTarjeta||_esCtaDeuda(item))&&_deudaTarjeta(item)>0)?"var(--avi)":"var(--ok)")+
             "'>"+(isNeg?"⚠️ ":"")+f2(saldo)+"</div>"+
-          ((!isNeg&&item.esTarjeta&&_deudaTarjeta(item)>0)
-            ? "<div style='font-size:10.5px;color:var(--avi-tx);font-weight:700'>\ud83d\udcb3 debes</div>" : "")+
+          ((!isNeg&&(item.esTarjeta||_esCtaDeuda(item))&&_deudaTarjeta(item)>0)
+            ? "<div style='font-size:10.5px;color:var(--avi-tx);font-weight:700'>"+(item.esTarjeta?"\ud83d\udcb3":"\ud83d\udcd5")+" debes</div>" : "")+
           (usdt!==null
             ? "<div style='font-size:11px;color:var(--info);font-weight:600'>≈ "+f2(usdt)+" USDT</div>"
             : "<div style='font-size:11.5px;color:var(--mal);font-weight:700'>⚠️ sin tasa</div>")+
@@ -27698,6 +27754,8 @@ function sincronizarSaldosUsdt(){
     // lo mueven los traspasos y los gastos personales, uno por uno; sacarlo de
     // las compras y ventas de USDT de esa cuenta lo pisaría con otro número.
     if(_esCtaSueldo(c)) return;
+    // ARREGLO 288: lo que debe no sale de sus compras y ventas de USDT.
+    if(_esCtaDeuda(c)) return;
     if(saldosPorCuenta[c.id] !== undefined){
       c.saldo = Math.round(saldosPorCuenta[c.id]*100)/100;
     }
@@ -32381,7 +32439,7 @@ function rInformeCierre(){
       // negativo es la DEUDA, no un descuadre, asi que este informe le estampaba
       // "⚠️ Saldo negativo — revisar" todos los meses a una cuenta correcta. Y
       // este papel sale HACIA FUERA: lo ve Julio y lo ve el contador.
-      var _esTj=!!c.esTarjeta, _deuTj=_deudaTarjeta(c);
+      var _esTj=!!c.esTarjeta||_esCtaDeuda(c), _deuTj=_deudaTarjeta(c);   // ARREGLO 288: una deuda se lee igual
       var isNeg=_saldoConProblema(c);   // ARREGLO 119: la puerta única
       var usdtEq=c.moneda==="USDT"?parseFloat(c.saldo)||0:(getRateToUsdt(c.moneda)?((parseFloat(c.saldo)||0)/getRateToUsdt(c.moneda)):null);
       var egsC=egPorCuenta[c.id]||0;
@@ -32399,7 +32457,7 @@ function rInformeCierre(){
             // Una deuda tampoco puede salir como dinero: el signo va siempre que
             // la tarjeta deba algo, lo este pasada de limite o no.
             "<div style='font-size:18px;font-weight:900;color:"+(isNeg?"#c0392b":_esTj&&_deuTj>0?"#9a6b00":"#16233d")+";letter-spacing:-.3px'>"+((isNeg||(_esTj&&_deuTj>0))?"−":"")+f2(Math.abs(parseFloat(c.saldo)||0))+"</div>"+
-            (_esTj&&_deuTj>0?"<div style='font-size:10px;color:#9a6b00;font-weight:700;margin-top:1px'>💳 debes</div>":"")+
+            (_esTj&&_deuTj>0?"<div style='font-size:10px;color:#9a6b00;font-weight:700;margin-top:1px'>"+(c.esTarjeta?"💳":"\ud83d\udcd5")+" debes</div>":"")+
             (usdtEq!==null&&c.moneda!=="USDT"?"<div style='font-size:10px;color:#7c8aa8;font-weight:600;margin-top:1px'>≈ $"+f2(usdtEq)+" USDT</div>":"")+
           "</div>"+
         "</div>"+
@@ -40769,7 +40827,8 @@ function rInventarioUsdt(){
           // que tiene ese dinero. Va en ámbar, con el signo y con "debes".
           // El ámbar es --avi, que es el que esta pantalla ya usa para sus
           // títulos: sobre este panel oscuro está probado que se lee.
-          var colNum=isNeg?"var(--mal-cl)":(esTj&&deuda>0)?"var(--avi)":"var(--ok-cl2)";
+          var esDeu=_esCtaDeuda(c);   // ARREGLO 288: una deuda, en ámbar como la tarjeta
+          var colNum=isNeg?"var(--mal-cl)":((esTj||esDeu)&&deuda>0)?"var(--avi)":"var(--ok-cl2)";
           cards+="<div style='background:rgba(255,255,255,.12);border-radius:9px;padding:10px;text-align:center;border:1px solid rgba(255,255,255,"+(isNeg?".5":".2")+")'>" +
             "<div style='font-size:10.5px;opacity:.75;margin-bottom:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis'>"+_escAud(c.nombre)+"</div>"+
             "<div style='font-size:16px;font-weight:800;color:"+colNum+"'>"+(isNeg?"⚠️ ":"")+f2(s)+"</div>"+
@@ -40785,6 +40844,7 @@ function rInventarioUsdt(){
             // exactamente "te pasaste del limite" (_saldoConProblema).
             (esTj?"<div style='font-size:10px;margin-top:2px;color:"+(isNeg?"var(--mal-cl)":"var(--avi)")+";opacity:.9'>"+
               (deuda>0?(isNeg?"💳 te pasaste del límite":"💳 debes"):"💳 tarjeta · al día")+"</div>":"")+
+            (esDeu&&deuda>0?"<div style='font-size:10px;margin-top:2px;color:var(--avi);opacity:.9'>\ud83d\udcd5 debes</div>":"")+
           "</div>";
         });
         // VES: mostrar total si hay múltiples cuentas
