@@ -100,7 +100,7 @@ const NECESARIAS = ["_esAdelantoSueldo", "_adelantosSueldo", "_cuentaContraSueld
                     "_getTasaVueltaVESaBRL", "_convOtraTasa", "_convVolverPublicada",
                     "_convSetOtra", "_refrescarConversor", "_htmlTasaCotiza", "_reconvertirBCV", "_htmlFilasTasas",
                     "_htmlAvisoCalce",
-                    "_saldoConProblema", "_notaSaldoCuenta", "_cuentaDeFoto",
+                    "_esCtaDeuda", "_saldoConProblema", "_notaSaldoCuenta", "_cuentaDeFoto",
                     "_deudaTarjeta", "_cuentasEnNegativo", "_ruta",
                     "_cgTasaResultado", "_htmlPublicarRes", "_cgPublicarRes",
                     "_cgPublicarPar", "_cgSoltarTrasPublicar", "_cgModo", "_cgFuente",
@@ -6353,7 +6353,7 @@ console.log("\n— FASE 2: la cuenta madre —");
   ok(/isNeg=_saldoConProblema\(c\)/.test(cajas),
      "y el ⚠️ lo decide _saldoConProblema (ARREGLO 119), no un saldo<0 propio");
   // Pero una deuda tampoco puede salir pintada como dinero (ARREGLO 95).
-  ok(/\(esTj&&deuda>0\)\?"var\(--avi\)"/.test(cajas),
+  ok(/\(\(esTj\|\|esDeu\)&&deuda>0\)\?"var\(--avi\)"/.test(cajas),
      "una deuda no se pinta del mismo verde que un saldo a favor");
   ok(/💳 debes/.test(cajas),
      "y se dice con palabras que eso es lo que debe");
@@ -6366,7 +6366,7 @@ console.log("\n— FASE 2: la cuenta madre —");
      "el informe del cierre tampoco marca 'revisar' una tarjeta que debe lo normal");
   ok(/Te pasaste del límite de la tarjeta/.test(inf),
      "y cuando SI hay que avisar, dice lo que de verdad pasa");
-  ok(/💳 debes/.test(inf),
+  ok(/"💳":"\\ud83d\\udcd5"\)\+" debes/.test(inf),
      "y la cifra de una tarjeta lleva su 'debes', no sale como saldo a favor");
 }
 
@@ -6922,6 +6922,50 @@ console.log("\n— FASE 2: la cuenta madre —");
      "marcar una captura o elegir la cuenta no repinta (ARREGLO 32)");
   ok(/_htmlMultiIU\(\)\+/.test(HTML), "la lista sale en el panel");
   ok(/_OCR_PROG\?_htmlOcrProg\(/.test(HTML), "y el progreso sobrevive al repintado del sondeo");
+}
+
+// ── ARREGLO 288: el aviso de cuenta en negativo se pliega, y una cuenta ───
+// puede ser una DEUDA. Sus palabras del 20/12: "ese aviso me abarca casi toda
+// la pantalla". Lo urgente (qué cuenta y cuánto) se queda a la vista; lo que se
+// pliega es la explicación.
+{
+  const src=["_esCtaDeuda","_saldoConProblema","_deudaTarjeta","_cuentasEnNegativo",
+    "_rotAvisoNeg","_verAvisoNeg","_htmlAvisoSaldoNegativo","_escAud"].map(sacarFuncion).join("\n")+
+    "\nfunction f2(n){return (Math.round(n*100)/100).toFixed(2);}";
+  const els={};
+  const doc={getElementById:(id)=>els[id]||null};
+  const S={cuentas:[
+    {id:"a",nombre:"BANCO X",moneda:"VES",saldo:-50},
+    {id:"d",nombre:"DEUDA PAPA USDT",moneda:"USDT",saldo:-536.54,esDeuda:true},
+    {id:"t",nombre:"TARJETA",moneda:"BRL",saldo:-100,esTarjeta:true,limiteTarjeta:1004},
+    {id:"b",nombre:"BANCO Y",moneda:"BRL",saldo:10}]};
+  const G=new Function("S","document",src+"\nreturn {_esCtaDeuda,_saldoConProblema,_cuentasEnNegativo,_verAvisoNeg,_htmlAvisoSaldoNegativo};")(S,doc);
+  const neg=G._cuentasEnNegativo().map(c=>c.id);
+  ok(neg.length===1 && neg[0]==="a", "una cuenta marcada como deuda no sale en el aviso de negativo (y la tarjeta tampoco)");
+  ok(G._saldoConProblema({saldo:-5,esDeuda:true,esTarjeta:true,limiteTarjeta:1}),
+     "una tarjeta sigue mandando su límite aunque lleve la marca de deuda");
+  let h=G._htmlAvisoSaldoNegativo();
+  ok(/BANCO X/.test(h) && /50,00|50\.00/.test(h), "plegado sigue diciendo QUÉ cuenta y CUÁNTO (lo urgente no se pliega)");
+  ok(/id='neg-explic' style='display:none'/.test(h), "la explicación nace plegada");
+  els["neg-explic"]={style:{display:"none"}}; els["neg-btn"]={textContent:""};
+  G._verAvisoNeg();
+  ok(S._negAbierto===true && els["neg-explic"].style.display==="block" && /ocultar/.test(els["neg-btn"].textContent),
+     "abrir cambia el display por su id y lo recuerda en S");
+  h=G._htmlAvisoSaldoNegativo();
+  ok(/id='neg-explic' style='display:block'/.test(h), "y sigue abierta tras un repintado (el sondeo de 8 s)");
+  ok(!/\bR\(\)/.test(sinComentarios(sacarFuncion("_verAvisoNeg"))), "plegar no llama a R() (ARREGLO 32)");
+  S.cuentas[0].saldo=5;
+  ok(G._htmlAvisoSaldoNegativo()==="", "sin cuentas en negativo no se dibuja nada");
+
+  const tg=sinComentarios(sacarFuncion("toggleCuentaDeuda"));
+  ok(!/\.saldo\s*=/.test(tg) && !/ajusteCuentaEgreso|creditCuentaRep/.test(tg), "marcar una deuda no mueve ningún saldo");
+  ok(/c\._mod=Date\.now\(\)/.test(tg), "y la marca viaja al otro aparato (_mod)");
+  ok(/c\.esTarjeta\|\|c\.esPersonal\|\|c\.esReserva\|\|c\.esMadre\|\|c\.esCaixinha/.test(tg),
+     "una tarjeta, personal, reserva, madre o caixinha no se marca como deuda");
+  ok(/toggleCuentaDeuda\(/.test(sinComentarios(sacarFuncion("rConfigAdmin"))), "el botón 📕 está en Configuración");
+  const sy=sinComentarios(sacarFuncion("sincronizarSaldosUsdt"));
+  ok(sy.indexOf("if(_esCtaDeuda(c)) return;")>=0 && sy.indexOf("if(_esCtaDeuda(c)) return;")<sy.indexOf("c.saldo = Math.round"),
+     "el inventario no le pisa el saldo a una deuda en USDT");
 }
 
 // ── PASO 3: lo que el servidor NO dejo guardar se DICE ───────────────────
@@ -9755,9 +9799,9 @@ console.log("\n— FASE 2: la cuenta madre —");
   // #31db7e, el verde de un saldo a favor. Una deuda no se puede gastar.
   {
     const fila = sinComentarios(sacarFuncion("rCapitalTotal"));
-    ok(/item\.esTarjeta&&_deudaTarjeta\(item\)>0\)\?"var\(--avi\)"/.test(fila),
+    ok(/\(item\.esTarjeta\|\|_esCtaDeuda\(item\)\)&&_deudaTarjeta\(item\)>0\)\?"var\(--avi\)"/.test(fila),
        "una deuda de tarjeta va en ambar, no en el verde del dinero");
-    ok(/\\ud83d\\udcb3 debes/.test(fila),
+    ok(/"\\ud83d\\udcb3":"\\ud83d\\udcd5"\)\+" debes/.test(fila),
        "y se dice con palabras que eso es lo que debe");
   }
 
@@ -15755,7 +15799,7 @@ console.log("\nARREGLO 254 · Una vuelta Bs → R$ no apunta ganancia si ella no
 console.log("\nARREGLO 255 · Pagar la factura gasta el lote; no lo pasa a la tarjeta");
 {
   const mv=sinComentarios(sacarFuncion("_moverLotesTraspaso"));
-  const iTj=mv.indexOf("if(cD.esTarjeta) return;"), iPush=mv.indexOf("S.inventarioUsdt.push(");
+  const iTj=mv.indexOf("if(cD.esTarjeta||_esCtaDeuda(cD)) return;"), iPush=mv.indexOf("S.inventarioUsdt.push(");
   const iCons=mv.indexOf("consumirLotesMon(");
   ok(iTj>0 && iPush>iTj && iCons>=0 && iCons<iTj && mv.slice(0,iCons).indexOf("esTarjeta")<0,
      "el traspaso consume en la cuenta que paga y, si el destino es tarjeta, no crea lote");
