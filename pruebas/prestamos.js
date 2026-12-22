@@ -13496,10 +13496,11 @@ console.log("\nARREGLO 153 · la utilidad sale de un solo sitio");
   //    _autoMetodoTx. Si manana se anade otro, esto falla hasta que alguien
   //    mire de que lado esta.
   const selCta = NU.match(/onchange='S\.tx\.cuenta(Banco|Dest)=this\.value[^']*'/g) || [];
-  ok(selCta.length === 3,
-     "son 3 selectores de cuenta en rNueva (hay " + selCta.length + ")");
+  //    ARREGLO 290: el cuarto es el de la entrega en USDT, y refresca con upC.
+  ok(selCta.length === 4,
+     "son 4 selectores de cuenta en rNueva (hay " + selCta.length + ")");
   ok(selCta.every(t => /upC\("tx"\)|_autoMetodoTx\(\)/.test(t)),
-     "y los 3 refrescan: ninguno escribe la cuenta y deja la pantalla vieja");
+     "y los 4 refrescan: ninguno escribe la cuenta y deja la pantalla vieja");
 
   // 3. NO con R(). Repintar rNueva se lleva el selector bajo el dedo y, en el
   //    telefono, cierra la lista a medio elegir.
@@ -16880,6 +16881,23 @@ console.log("\n· ARREGLO 289 — el guardado no depende de que quepa la copia l
   ok(gy.indexOf("localStorage.setItem(STORAGE_KEY")===-1 && gy.indexOf("_guardarCopiaLocal(")>0, "📤 Guardar usa la misma puerta");
   const iM=gy.indexOf("_marcarTodoLoQueSeFusiona();"), iT=gy.indexOf("S._ts=Date.now();");
   ok(iM>0 && iT>iM && gy.indexOf("_marcarObjetosCambiados();")>0, "📤 Guardar marca lo que cambió antes de mandar");
+}
+
+// ARREGLO 290: una remesa que entrega USDT pregunta de qué cuenta salen y no se
+// guarda sin ella. Antes sumaba los reales y no descontaba los USDT.
+console.log("\n· ARREGLO 290 — entregar USDT descuenta de una cuenta");
+{
+  const G=new Function("S", sacarFuncion("_faltaCuentaUsdt")+"; return _faltaCuentaUsdt;")(
+    {cuentas:[{id:"j",moneda:"USDT"},{id:"v",moneda:"VES"}]});
+  const u={orig:"BRL",dest:"USDT"};
+  ok(G(u,"")!=="" && G(u,undefined)!=="", "sin cuenta no deja guardar");
+  ok(G(u,"v")!=="", "una cuenta en bolívares que quedó de otra ruta tampoco vale");
+  ok(G(u,"j")==="", "con la cuenta de Binance sí");
+  ok(G({orig:"BRL",dest:"VES"},"")==="", "las demás rutas no cambian");
+  const sv=sinComentarios(sacarFuncion("saveTx"));
+  const i1=sv.indexOf("if(_sinCtaU){ alert(_sinCtaU); return; }");
+  ok(i1>0 && i1<sv.indexOf("arr.push(nuevaRemesa)"), "saveTx frena antes de guardar nada");
+  ok(/id='tx-cta-usdt'/.test(HTML), "y la pantalla pregunta la cuenta");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
