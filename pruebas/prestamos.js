@@ -16861,5 +16861,24 @@ console.log("\nARREGLO 283 · el sueldo se aparta solo si sobra de verdad");
   ok(/so\.puede<=0\.005\)\{ alert\(_txtNoSobraSueldo\(so\)\); return; \}/.test(ir2), "el botón tampoco escribe nada si no sobra");
 }
 
+// ARREGLO 289: guardar manda al servidor ANTES de la copia local, y la copia
+// local es una sola. Con dos copias de ~2,65 M la segunda reventaba el tope
+// del navegador, el catch se tragaba el error y fbSave no se llamaba nunca.
+console.log("\n· ARREGLO 289 — el guardado no depende de que quepa la copia local");
+{
+  const sd=sinComentarios(sacarFuncion("saveData"));
+  const iF=sd.indexOf("fbSave(obj);"), iC=sd.indexOf("_guardarCopiaLocal(json);");
+  ok(iF>0 && iC>iF, "saveData manda al servidor antes de tocar el almacenamiento local");
+  ok(sd.indexOf("localStorage.setItem(STORAGE_KEY")===-1, "saveData no escribe la copia local por su cuenta");
+  ok(sinComentarios(HTML).indexOf('setItem(STORAGE_KEY+"_bak"')===-1, "ya no se escribe ninguna copia _bak");
+  const gc=sinComentarios(sacarFuncion("_guardarCopiaLocal"));
+  ok(/removeItem\(STORAGE_KEY\+"_bak"\)/.test(gc), "la copia local borra la _bak vieja");
+  const iCatch=gc.indexOf("catch(e){");
+  ok(iCatch>0 && gc.indexOf("removeItem(STORAGE_KEY)",iCatch)>iCatch, "si no cabe, borra la copia vieja en vez de dejarla para abrir con ella");
+  ok(/_htmlAvisoCopiaLocal\(\)\+/.test(HTML), "y lo avisa arriba del panel");
+  const gy=sinComentarios(sacarFuncion("guardarEnServidorYa"));
+  ok(gy.indexOf("localStorage.setItem(STORAGE_KEY")===-1 && gy.indexOf("_guardarCopiaLocal(")>0, "📤 Guardar usa la misma puerta");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
