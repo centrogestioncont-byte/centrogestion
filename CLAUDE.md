@@ -7862,3 +7862,20 @@ bolívares (de 200.000) ...............  165.000     147.500
   `CAMPOS_MOV` del servidor.
 - **Lo que NO cubre:** dos abonos al mismo préstamo o cobro a la vez, porque los
   abonos viven dentro de un solo registro. Y no repara los saldos ya pisados.
+
+---
+
+## La fecha se corrige con el ✏️ de Operaciones (ARREGLO 292)
+
+El 22/12 registró nueve operaciones de ese día con fecha del 21. El ✏️ no dejaba
+tocar la fecha y la única salida era borrar y volver a registrar, que mueve otra
+vez saldos y lotes con las cuentas recién cuadradas.
+
+- **Cambia SOLO la fecha** (`_fechaEditada`): ni cuenta, ni lote, ni ganancia.
+- **Un mes cerrado no se toca**, ni el que deja ni el que recibe (ARREGLO 155).
+  Si no vale, no se guarda nada y la fila sigue abierta.
+- **De paso:** `saveEditRow` escribía `cobrar.monto=am`, y `am` solo existe si
+  cambió un número. Editar otra cosa dejaba el cobro pendiente sin monto.
+
+Medido con su export: las nueve pasan al 22 y saldos, lotes, capital y utilidad
+salen idénticos.

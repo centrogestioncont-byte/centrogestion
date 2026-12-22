@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261222_v376";
+var APP_VERSION = "20261222_v377";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -11781,6 +11781,28 @@ function startEditRow(type,n){
   if(!autorizar("editar una operación ya registrada")) return;
   S.editRow={type:type,n:n};R();
 }
+// ARREGLO 292 · la fecha de una operación se corrige con el ✏️ de Operaciones.
+// El 22/12 registró nueve del día con fecha del 21 y la única salida era
+// borrarlas y volver a ponerlas, que mueve otra vez saldos y lotes con las
+// cuentas recién cuadradas. Cambia SOLO la fecha: ni cuenta, ni lote, ni
+// ganancia. Un mes cerrado no se toca, ni el que deja ni el que recibe
+// (ARREGLO 155). Devuelve la fecha dd/mm/aa, o null si no se cambia nada.
+function _isoDeOp(d){
+  var m=/^(\d{2})\/(\d{2})\/(\d{2})$/.exec(dFmt(d));
+  return m?"20"+m[3]+"-"+m[2]+"-"+m[1]:"";
+}
+function _fechaEditada(iso, row){
+  var antes=_isoDeOp(row.d);
+  if(iso===antes) return row.d;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(String(iso||""))){
+    alert("Falta la fecha de la operación."); return null;
+  }
+  if(_binMesCerrado(antes)||_binMesCerrado(iso)){
+    alert("No se cambia la fecha: ese mes ya está cerrado."); return null;
+  }
+  if(!confirmarFechaFutura(iso,"Esta remesa")) return null;
+  return ds(iso);
+}
 function saveEditRow(){
   if(!S.editRow) return;
   var type=S.editRow.type,n=S.editRow.n;
@@ -11788,6 +11810,14 @@ function saveEditRow(){
   var idx=arr.findIndex(function(x){return x.n===n;});
   if(idx===-1){S.editRow=null;R();return;}
   var row=arr[idx];
+  // ARREGLO 292: la fecha se mira ANTES de cambiar nada. Si no vale, la fila
+  // sigue abierta y no se guarda la mitad de lo editado.
+  var _elF=document.getElementById("edit-fecha");
+  if(_elF){
+    var _nf=_fechaEditada(_elF.value,row);
+    if(_nf===null) return;
+    if(_nf!==row.d){ logAudit("OPERACIÓN","Fecha de "+(row.cl||"")+": "+dFmt(row.d)+" → "+_nf); row.d=_nf; }
+  }
   // ARREGLO 238: antes esto recalculaba la ganancia SIEMPRE, aunque solo se
   // corrigiera el nombre del cliente, y la recalculaba sin la comisión del
   // banco: editar cualquier cosa borraba la comisión de la ganancia y le
@@ -11820,7 +11850,9 @@ function saveEditRow(){
   // nada conectaba la edición de la remesa con su registro en Por Cobrar.
   var cobrar=(S.cuentasCobrar||[]).find(function(x){return x.tipo===type&&x.refN===n&&x.estado==="pendiente";});
   if(cobrar){
-    cobrar.monto=am;
+    // ARREGLO 292: era `am`, que solo existe si cambió un número. Editando otra
+    // cosa, el cobro pendiente se quedaba SIN monto.
+    cobrar.monto=parseFloat(row.am)||0;
     cobrar.moneda=row.orig;
     cobrar.ganancia=row.pr;
   }
@@ -35100,7 +35132,8 @@ function rTblUnificada(){
     });
     var edInStyle="width:65px;font-size:12.5px;padding:3px 5px;border:1px solid var(--ok-ln);border-radius:5px;text-align:right";
     return "<tr style='border-bottom:1px solid var(--ln2b);background:"+(isEd?"var(--vd6-a)":"")+"'>"+
-      "<td style='"+td+";font-size:12.5px;color:var(--tx3);white-space:nowrap'>"+dFmt(r.d)+"</td>"+
+      (isEd?"<td style='"+td+"'><input id='edit-fecha' type='date' value='"+_isoDeOp(r.d)+"' style='font-size:12.5px;padding:3px 5px;border:1px solid var(--ok-ln);border-radius:5px'></td>":
+      "<td style='"+td+";font-size:12.5px;color:var(--tx3);white-space:nowrap'>"+dFmt(r.d)+"</td>")+
       "<td style='"+tdc+";font-size:11.5px;color:var(--tx4)'>"+(r.id||r.n||"")+"</td>"+
       "<td style='"+td+";font-size:13px;font-weight:700;color:var(--tit)'>"+_escAud(r.cl)+_htmlQuien(r)+"</td>"+
       "<td style='"+tdc+"'>"+rtBadge+"</td>"+
