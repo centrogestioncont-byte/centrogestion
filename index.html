@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261222_v374";
+var APP_VERSION = "20261222_v375";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -12316,10 +12316,22 @@ function _textoRemesaRepetida(iguales, f){
       : "Mismo d\u00eda, mismo cliente y mismo monto, pero con otra tasa: puede ser otra operaci\u00f3n.")+
     "\n\n\u00bfEs otra operaci\u00f3n distinta y la guardo igual?";
 }
+// ARREGLO 290 · qué le falta a una remesa que entrega USDT para poder
+// descontarlos. Devuelve el aviso, o "" si está bien. Sin esto se guardaba sin
+// cuenta y el saldo de Binance seguía diciendo que tenía lo ya entregado.
+function _faltaCuentaUsdt(ruta, cuentaDest){
+  if(!ruta || ruta.dest!=="USDT") return "";
+  var c=(S.cuentas||[]).find(function(x){ return x.id===cuentaDest; });
+  if(c && c.moneda==="USDT") return "";
+  return "Elige de qué cuenta salen los USDT.\n\nSin eso la remesa se guardaría sin descontarlos y te quedarían USDT de más.\n\nNo se guardó nada.";
+}
 function saveTx(){
   var f=S.tx;
   if(!f.date||!f.cl||!f.am||!f.tdia){alert("Completa: fecha, cliente, monto y tasa del día.");return;}
   var _rutaChk=getRutas().find(function(r){return r.rt===f.rt;});
+  if(_rutaChk && _rutaChk.dest==="USDT") f.entregasMulti=false;   // el desglose no se ofrece en esta ruta; pudo quedar puesto de otra
+  var _sinCtaU=_faltaCuentaUsdt(_rutaChk, f.cuentaDest);            // ARREGLO 290
+  if(_sinCtaU){ alert(_sinCtaU); return; }
   var _ig=_remesasIguales(f, _rutaChk);
   if(_ig.length && !confirm(_textoRemesaRepetida(_ig, f))) return;
   var _tFuera=_tasaDelDiaFueraDeRango(f, _rutaChk);
@@ -12517,7 +12529,9 @@ function saveTx(){
   // En calce no se consume ese lado, asi que "falta todo" seria el aviso de
   // siempre en todas las remesas — y un aviso que sale siempre deja de leerse.
   var _faltaU=_quedaTx?0:Math.round(((parseFloat(res.uc)||0)-_sum(_simPrev.compras,"usdt"))*10000)/10000;
-  var _faltaB=Math.round(((parseFloat(res.cant)||0)-_sum(_simPrev.ventas,"bs"))*100)/100;
+  // ARREGLO 290: entregando USDT no hay venta que buscar — el "faltan 24,63 USDT
+  // de ventas" salía siempre y no significaba nada.
+  var _faltaB=ruta.dest==="USDT"?0:Math.round(((parseFloat(res.cant)||0)-_sum(_simPrev.ventas,"bs"))*100)/100;
   if(_faltaU>0.0001 || _faltaB>0.01){
     var _av="⚠️ No hay saldo suficiente en el inventario FIFO:\n\n";
     if(_faltaU>0.0001) _av+="• Faltan "+f2(_faltaU)+" USDT de compras en "+ruta.orig+"\n";
@@ -40317,7 +40331,20 @@ function rNueva(){
           } else {
             html+="<div class='fl' style='grid-column:1/-1'>"+_txEntregasHTML(cuentasDest,destMon)+"</div>";
           }
-        } else if(destMon!=="USDT"&&!cuentasDest.length){
+        } else if(destMon==="USDT"){
+          // ARREGLO 290 · lo que se entrega son USDT. Este caso quedaba fuera de
+          // las dos ramas, así que la pantalla no preguntaba nada y la remesa se
+          // guardaba sumando los reales y SIN descontar los USDT de ninguna
+          // cuenta. Lo vio ella el 22/12 con una de 150 R$ → 24,63 USDT: "me van
+          // a estar sobrando USDT que ya yo gasté". No hay "-- No registrar --":
+          // saveTx no deja guardar sin cuenta.
+          html+="<div class='fl'><label>📤 ¿De qué cuenta salen los USDT?</label>"+
+            "<select id='tx-cta-usdt' onchange='S.tx.cuentaDest=this.value;upC(\"tx\")'><option value=''>-- Elige la cuenta --</option>"+
+            cuentasDest.map(function(c){
+              return "<option value='"+c.id+"'"+(S.tx.cuentaDest===c.id?" selected":"")+">"+
+                _escAud(c.nombre)+" ("+f2(parseFloat(c.saldo)||0)+" USDT)"+_notaSaldoCuenta(c)+"</option>";
+            }).join("")+"</select></div>";
+        } else if(!cuentasDest.length){
           // Sin cuentas en la moneda de destino, la entrega la hace un aliado y
           // se le paga en USDT. Antes aquí no se ofrecía nada: la remesa se
           // guardaba sin descontar y el saldo de USDT decía tener lo que ya se
