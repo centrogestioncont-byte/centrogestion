@@ -1410,9 +1410,9 @@ ok(F.confirmarFechaFutura(_iso(5), "Esta remesa") === false,
    "y si dice que no, no se guarda");
 delete global.confirm;
 
-// Y que los tres sitios que registran una operacion lo llamen.
-ok((HTML.match(/if\(!confirmarFechaFutura\(/g) || []).length === 3,
-   "los tres: remesa, remesa EE.UU y compra/venta de USDT",
+// Y que los cuatro sitios que ponen una fecha lo llamen.
+ok((HTML.match(/if\(!confirmarFechaFutura\(/g) || []).length === 4,
+   "los cuatro: remesa, remesa EE.UU, compra/venta de USDT y corregir la fecha con ✏️",
    (HTML.match(/if\(!confirmarFechaFutura\(/g) || []).length);
 
 // ── Lo que cobra el banco venezolano ───────────────────────────────────────
@@ -15002,6 +15002,40 @@ ok(!/>Dentro del mismo banco — sin comisión</.test(HTML) && !/>Mismo banco �
      !/R\(\)/.test(sacarFuncion("_txFallidosSet")),
      "el campo de intentos se refresca por su id, sin repintar (ARREGLO 32)");
 }
+// ── ARREGLO 292 · la fecha se corrige con el ✏️, sin mover dinero ─────────
+console.log("\nARREGLO 292 · Corregir la fecha de una operación");
+{
+  const correr = function(iso, fila, o){
+    o = o || {};
+    const av = [], aud = [], llam = [];
+    const SX = {editRow:{type:"brl", n:7}, brl:[fila], vzla:[], eeuu:[], cuentasCobrar:o.cobros||[]};
+    const doc = {getElementById:function(id){ return id==="edit-fecha" ? {value:iso} : null; }};
+    new Function("S","document","alert","confirm","logAudit","_binMesCerrado","confirmarFechaFutura","saveData","R","_leerNumero","_ajustarComisionRemesa","COM",
+      sacarFuncion("dFmt")+";"+sacarFuncion("ds")+";"+sacarFuncion("_isoDeOp")+";"+sacarFuncion("_fechaEditada")+";"+sacarFuncion("saveEditRow")+";saveEditRow();")(
+      SX, doc, function(m){av.push(m);}, function(){return true;}, function(a,b){aud.push(b);},
+      function(i){ return i.slice(0,7)==="2026-11"; }, function(){ return o.futura!==false; },
+      function(){llam.push("guarda");}, function(){}, function(){return NaN;}, function(){llam.push("comision");return {ok:true};}, function(){return 0;});
+    return {S:SX, av:av, aud:aud, llam:llam};
+  };
+  const f0 = function(d){ return {n:7, d:d||"21/12/26", cl:"X", am:400, orig:"BRL", cant:70400, tdia:176, tc:5.7, tv:1080, pr:5.5617, comisionBancoVes:211.2, _mov:[{cuentaId:"a",delta:400}]}; };
+  let fila = f0(), r = correr("2026-12-22", fila);
+  const esperado = f0("22/12/26");
+  ok(JSON.stringify(fila)===JSON.stringify(esperado) && r.llam.join()==="guarda" && r.S.editRow===null && r.aud.length===1,
+     "del 21 al 22 cambia SOLO la fecha: monto, ganancia, comisión y movimientos iguales");
+  fila = f0(); r = correr("2026-11-30", fila);
+  ok(fila.d==="21/12/26" && !r.llam.length && r.S.editRow, "no entra en un mes cerrado, y la fila sigue abierta");
+  fila = f0("30/11/26"); r = correr("2026-12-01", fila);
+  ok(fila.d==="30/11/26" && !r.llam.length, "ni sale de un mes cerrado");
+  fila = f0(); r = correr("", fila);
+  ok(fila.d==="21/12/26" && !r.llam.length && r.av.length===1, "sin fecha no guarda y lo dice");
+  fila = f0(); r = correr("2026-12-30", fila, {futura:false});
+  ok(fila.d==="21/12/26" && !r.llam.length, "una fecha futura se pregunta, y con un no se queda como estaba");
+  const cobro = {tipo:"brl", refN:7, estado:"pendiente", monto:400};
+  correr("2026-12-22", f0(), {cobros:[cobro]});
+  ok(cobro.monto===400, "corregir la fecha no le vacía el monto al cobro pendiente");
+  ok(/id='edit-fecha' type='date'/.test(sacarFuncion("rTblUnificada")), "el campo sale en la fila de Operaciones");
+}
+
 // ── ARREGLO 239 · una remesa ya importada no se vuelve a importar ─────────
 console.log("\nARREGLO 239 · No se importa dos veces la misma remesa");
 {
