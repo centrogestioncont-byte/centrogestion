@@ -7828,3 +7828,37 @@ pantalla"*. Medido a 412 px: 170 px → 45 plegado.
   - no mueve ningún saldo; la marca viaja dentro de la cuenta con su `_mod`.
 - Una tarjeta, personal, reserva, madre o caixinha no se marca como deuda, y una
   tarjeta con la marca sigue mandando su límite.
+
+---
+
+## Los saldos se suman, no se reemplazan (ARREGLO 291)
+
+Sus palabras del 22/12: *"se pisa todo otra vez y no es lo que quiero"*. Ella y
+su esposo registrando a la vez: las dos remesas quedaban y uno de los dos
+movimientos de la cuenta se perdía, porque el saldo es UN número dentro del
+registro y la fusión se queda con el registro entero más nuevo.
+
+```
+dos teléfonos, 100 y 200 R$ a la vez      v375        v376
+CNPJ (de 1.000) ......................    1.200       1.300
+bolívares (de 200.000) ...............  165.000     147.500
+```
+
+- **El aparato manda cuánto movió** (`_movs`: `saldo` de cuentas, `restante` y
+  `bsRestante` de lotes) y **suma el servidor** bajo su candado
+  (`aplicar_movimientos` en `main.py`). No se apunta en cada función:
+  `saveData()` compara contra la última foto (`_movCapturar`).
+- **Lo que hay = lo del servidor + lo pendiente** (`_movAdoptar`). Lo pendiente
+  va DENTRO de la copia local: operación y movimiento se guardan juntos.
+- **Repetir un envío no suma dos veces** (cada apunte lleva id), y **borrar lo
+  mismo en dos aparatos devuelve el dinero una vez** (`b`).
+- **Si entre los dos se pasan de un lote**, el servidor lo saca del siguiente de
+  la misma cuenta y moneda; ninguno queda en negativo.
+- **Una app sin `_proto:2` no puede guardar**: 202 con el aviso, que es lo único
+  que la vieja sabe enseñar. **Orden para desplegar: primero la app en todos
+  los aparatos, después el servidor.** La nueva con el servidor viejo funciona
+  como antes.
+- **Un número nuevo que se mueva desde dos aparatos** va en `_MOV_CAMPOS` y en
+  `CAMPOS_MOV` del servidor.
+- **Lo que NO cubre:** dos abonos al mismo préstamo o cobro a la vez, porque los
+  abonos viven dentro de un solo registro. Y no repara los saldos ya pisados.

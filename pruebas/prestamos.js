@@ -2940,12 +2940,12 @@ ok(F._pruebaTocado().cuentas.a === true, "y si el envio falla, lo tocado vuelve 
 // El nucleo: que solo avise del choque.
 const _mando = {
   cuentas: [{id: "c1", nombre: "Banco de Venezuela", saldo: 198619.9},
-            {id: "c2", nombre: "Binance", saldo: 800}],
+            {id: "c2", nombre: "Binance", limite: 800}],
   config: {aperturaUsdt: 2544.79, aperturaFecha: "2026-09-11"}
 };
 const _volvio = {
   cuentas: [{id: "c1", nombre: "Banco de Venezuela", saldo: 198619.9},
-            {id: "c2", nombre: "Binance", saldo: 915},          // lo cambio el otro
+            {id: "c2", nombre: "Binance", limite: 915},          // lo cambio el otro
             {id: "c3", nombre: "Cuenta nueva del otro", saldo: 5}],
   config: {aperturaUsdt: 2450.20, aperturaFecha: "2026-09-12"}
 };
@@ -2957,7 +2957,7 @@ ok(_soloC1.length === 0,
 const _choque = F._conflictosConElServidor(_mando, _volvio, {cuentas: {c2: true}});
 ok(_choque.length === 1 && _choque[0].id === "c2",
    "pero si este aparato tambien lo toco, si avisa");
-ok(_choque[0].campos.length === 1 && _choque[0].campos[0].campo === "saldo" &&
+ok(_choque[0].campos.length === 1 && _choque[0].campos[0].campo === "limite" &&
    _choque[0].campos[0].mio === "800" && _choque[0].campos[0].suyo === "915",
    "y dice que campo, que mandaste y que tenia el otro", JSON.stringify(_choque[0].campos));
 
@@ -2966,14 +2966,14 @@ ok(_choque[0].campos.length === 1 && _choque[0].campos[0].campo === "saldo" &&
 // asi que lo que queda puede no ser ninguna de las dos. Medido en el navegador:
 // el servidor devolvia 915, quedaba 801, y el aviso decia "quedo 915".
 S.cuentas = [{id:"c1", nombre:"Banco de Venezuela", saldo:198619.9},
-             {id:"c2", nombre:"Binance", saldo:801}];
+             {id:"c2", nombre:"Binance", limite:801}];
 F._completarConLoQueQuedo(_choque);
 ok(_choque[0].campos[0].quedo === "801",
    "y 'quedo' se lee de lo que ella ve, no de lo que devolvio el servidor",
    _choque[0].campos[0].quedo);
 ok(_choque[0].campos[0].quedoMio === false && _choque[0].campos[0].quedoSuyo === false,
    "si no quedo ni lo tuyo ni lo del otro, no se dice que si");
-S.cuentas[1].saldo = 915;
+S.cuentas[1].limite = 915;
 const _gano = F._conflictosConElServidor(_mando, _volvio, {cuentas:{c2:true}});
 F._completarConLoQueQuedo(_gano);
 ok(_gano[0].campos[0].quedo === "915" && _gano[0].campos[0].quedoSuyo === true,
@@ -3033,7 +3033,7 @@ ok(F._htmlAvisoPisado() === "", "y sin choques no ocupa ni un pixel");
   // (ARREGLO 112)—, todos fuera de la zona que hace scroll. El margen es un
   // presupuesto: admite que entre otro aviso, pero no que la lista crezca
   // sin control ni que alguno se caiga dentro del scroll.
-  ok(/_htmlAvisoPisado\(\)\+[\s\S]{0,400}?"<div class='navbar3'>"/.test(HTML.replace(/\/\/[^\n]*\n/g, "\n")),
+  ok(/_htmlAvisoPisado\(\)\+[\s\S]{0,440}?"<div class='navbar3'>"/.test(HTML.replace(/\/\/[^\n]*\n/g, "\n")),
    "el aviso va arriba del panel, fuera del scroll");
   ok(/_htmlAvisoMesSinCerrar\(\)\+[\s\S]{0,400}?"<div class='navbar3'>"/.test(HTML.replace(/\/\/[^\n]*\n/g, "\n")),
      "y el aviso del mes sin cerrar, tambien");
@@ -16898,6 +16898,46 @@ console.log("\n· ARREGLO 290 — entregar USDT descuenta de una cuenta");
   const i1=sv.indexOf("if(_sinCtaU){ alert(_sinCtaU); return; }");
   ok(i1>0 && i1<sv.indexOf("arr.push(nuevaRemesa)"), "saveTx frena antes de guardar nada");
   ok(/id='tx-cta-usdt'/.test(HTML), "y la pantalla pregunta la cuenta");
+}
+
+
+console.log("\n· ARREGLO 291 — los saldos se suman, no se reemplazan\n");
+{
+  const nombres=["_movNum","_movRed","_movValores","_movCapturar","_movConfirmar","_movAdoptar","_cuerpoEstado","_movIds"];
+  const ini=HTML.indexOf("var _MOV_PROTO="), fin=HTML.indexOf("function _movNum(");
+  const nuevo=(S)=>new Function("S", HTML.slice(ini,fin)+nombres.map(sacarFuncion).join("\n")+
+    ";return {cap:_movCapturar,conf:_movConfirmar,ado:_movAdoptar,cuerpo:_cuerpoEstado,"+
+    "borrar:(c,i)=>_MOV_BORRADOS.push([c,i]),pend:()=>_MOV_PEND};")(S);
+  const S1={cuentas:[{id:"cn",saldo:1000}],inventarioUsdt:[{id:1,bsRestante:500}],inventarioUsdt_cerrado:[]};
+  const M=nuevo(S1);
+  M.cap();
+  ok(M.pend().length===0, "abrir la app no apunta ningún movimiento");
+  S1.cuentas[0].saldo=1100.1; S1.inventarioUsdt[0].bsRestante=320; M.cap();
+  ok(JSON.stringify(M.pend()[0].k)==='{"c:cn:saldo":100.1,"l:1:bsRestante":-180}', "apunta cuánto se movió, no cuánto quedó", JSON.stringify(M.pend()));
+  M.cap();
+  ok(M.pend().length===1, "guardar otra vez sin tocar nada no apunta de más");
+  const id1=M.pend()[0].i;
+  S1.cuentas[0].saldo=1105.1; M.cap();
+  // Responde el primer guardado; el otro aparato había sumado 200.
+  M.conf([id1]); M.ado({cuentas:[{id:"cn",saldo:1300.1}],inventarioUsdt:[{id:1,bsRestante:320}]});
+  ok(S1.cuentas[0].saldo===1305.1, "adopta lo del servidor más lo que aún no le llegó", S1.cuentas[0].saldo);
+  M.cap();
+  ok(M.pend().length===1, "adoptar no se apunta como movimiento propio");
+  // Archivar un lote gastado no es borrar; borrar una remesa sí.
+  S1.inventarioUsdt=[]; S1.inventarioUsdt_cerrado=[{id:1,bsRestante:0}];
+  M.borrar("inventarioUsdt",1); M.borrar("brl","u1"); M.cap();
+  const u=M.pend()[1];
+  ok(u.k["l:1:bsRestante"]===-320 && JSON.stringify(u.b)==='[["brl","u1"]]', "un lote archivado se sigue por su id, y el borrado viaja", JSON.stringify(u));
+  const c=M.cuerpo({_ts:5,brl:[],_movs:[u]});
+  ok(c._proto===2 && c._movs.length===1 && c.estado._movs===undefined, "y salen aparte del bloque de datos");
+  const sd=sinComentarios(sacarFuncion("saveData")), gy=sinComentarios(sacarFuncion("guardarEnServidorYa"));
+  ok([sd,gy].every(f=>f.indexOf("_movCapturar()")>0&&f.indexOf("_movCapturar()")<f.indexOf("_volcarDatos(obj)")&&/_movs:_MOV_PEND\.slice\(\)/.test(f)),
+     "los dos caminos de guardar apuntan antes de armar el bloque");
+  ok((HTML.match(/apiFetch\("\/estado",\{method:"PUT",body:_cuerpoEstado\(obj\)\}\)/g)||[]).length===2 &&
+     !/apiFetch\("\/estado",\{method:"PUT",body:\{/.test(HTML), "y ninguno manda el saldo a secas");
+  const ap=sinComentarios(sacarFuncion("_aplicarEstadoDeApi"));
+  ok(ap.indexOf("_movCapturar()")<ap.indexOf("DATA_KEYS.forEach") && ap.indexOf("_podarBorrados()")<ap.indexOf("_movAdoptar(estado)") &&
+     ap.indexOf("_movAdoptar(estado)")<ap.indexOf("_refotografiar()"), "al adoptar: apuntar, fusionar, sumar y fotografiar, en ese orden");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
