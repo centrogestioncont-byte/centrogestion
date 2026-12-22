@@ -16878,6 +16878,8 @@ console.log("\n· ARREGLO 289 — el guardado no depende de que quepa la copia l
   ok(/_htmlAvisoCopiaLocal\(\)\+/.test(HTML), "y lo avisa arriba del panel");
   const gy=sinComentarios(sacarFuncion("guardarEnServidorYa"));
   ok(gy.indexOf("localStorage.setItem(STORAGE_KEY")===-1 && gy.indexOf("_guardarCopiaLocal(")>0, "📤 Guardar usa la misma puerta");
+  const iM=gy.indexOf("_marcarTodoLoQueSeFusiona();"), iT=gy.indexOf("S._ts=Date.now();");
+  ok(iM>0 && iT>iM && gy.indexOf("_marcarObjetosCambiados();")>0, "📤 Guardar marca lo que cambió antes de mandar");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
