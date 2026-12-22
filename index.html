@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261222_v375";
+var APP_VERSION = "20261222_v376";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -4392,7 +4392,164 @@ var _ESTADO_TS = 0;          // el _ts que devolvió la API la última vez
 // Aplica lo que trae el servidor. NO es un reemplazo a ciegas: se fusiona
 // igual que se fusionaba lo de Firebase, porque entre que se pidió y que
 // llegó pudo registrarse algo en este dispositivo.
-function _aplicarEstadoDeApi(estado, ts){
+// ══════════════════════════════════════════════════════════════════════
+// ARREGLO 291 (22/12/2026) · LOS SALDOS SE SUMAN, NO SE REEMPLAZAN
+//
+// Sus palabras: "se pisa todo otra vez y no es lo que quiero". Ella y su
+// esposo registrando a la vez en dos teléfonos: las dos remesas quedaban y
+// uno de los dos movimientos de la cuenta se perdía. El saldo es UN número
+// dentro del registro de la cuenta, y la fusión se queda con el registro
+// entero más nuevo. Medido con el código del servidor: 1.000, +100 en uno y
+// +200 en el otro → 1.200, no 1.300. Con los lotes, igual.
+//
+// Ahora el aparato no manda "el saldo es 1.100": manda "lo moví +100", y suma
+// el servidor bajo su candado. NO se apunta en cada función que toca un saldo
+// —son más de cien y siempre falta una—: saveData() compara contra la última
+// foto y saca la diferencia. Una función nueva queda cubierta sola.
+//
+// Cada apunte lleva un id que empieza por su hora: si el envío se repite
+// porque se cortó el internet, el servidor lo reconoce y no lo suma dos veces.
+// Lo pendiente viaja DENTRO de la copia local, para que una operación y su
+// movimiento se guarden o se pierdan juntos, nunca uno sin el otro.
+// ══════════════════════════════════════════════════════════════════════
+var _MOV_PROTO=2;
+var _MOV_CAMPOS=[["cuentas","c",["saldo"]],
+  // Archivado primero: si un lote está en las dos listas manda el vivo.
+  ["inventarioUsdt_cerrado","l",["restante","bsRestante"]],
+  ["inventarioUsdt","l",["restante","bsRestante"]]];
+var _MOV_PEND=[];        // apuntes que el servidor todavía no confirmó
+var _MOV_FOTO=null;      // los números la última vez que se miró
+var _MOV_BORRADOS=[];    // lo borrado desde esa foto
+var _MOV_ENVIO=0;        // cuándo salió el último envío
+
+function _movNum(v){
+  var n=(typeof v==="number")?v:(typeof v==="string"&&v.trim()!==""?Number(v):NaN);
+  return isFinite(n)?n:null;
+}
+function _movRed(n){ return Math.round(n*1e6)/1e6; }
+function _movValores(de){
+  var out={};
+  _MOV_CAMPOS.forEach(function(d){
+    ((de&&Array.isArray(de[d[0]]))?de[d[0]]:[]).forEach(function(r){
+      if(!r||r.id===undefined||r.id===null) return;
+      d[2].forEach(function(c){
+        var n=_movNum(r[c]);
+        if(n!==null) out[d[1]+":"+String(r.id)+":"+c]=n;
+      });
+    });
+  });
+  return out;
+}
+// Apunta lo que cambió desde la última foto. La primera vez solo fotografía.
+function _movCapturar(){
+  var ahora=_movValores(S);
+  if(!_MOV_FOTO){ _MOV_FOTO=ahora; _MOV_BORRADOS=[]; return; }
+  var k={}, hay=false;
+  Object.keys(ahora).forEach(function(c){
+    if(_MOV_FOTO[c]!==undefined){
+      var d=_movRed(ahora[c]-_MOV_FOTO[c]);
+      if(d){ k[c]=d; hay=true; }
+    }
+    // Lo que ya no está se queda en la foto: si vuelve antes de sincronizar,
+    // la diferencia sigue siendo contra lo que el servidor tiene.
+    _MOV_FOTO[c]=ahora[c];
+  });
+  if(hay){
+    var ap={i:Date.now().toString(36)+"-"+Math.random().toString(36).slice(2,9), k:k};
+    // Qué se borró en este mismo gesto. Si el otro aparato ya lo había
+    // borrado, el servidor no devuelve el dinero dos veces. Archivar un lote
+    // gastado también deja marca y eso no es borrar nada.
+    var b=_MOV_BORRADOS.filter(function(x){
+      return !(x[0]==="inventarioUsdt_cerrado" || (x[0]==="inventarioUsdt" &&
+        (S.inventarioUsdt_cerrado||[]).some(function(l){ return l&&l.id===x[1]; })));
+    });
+    if(b.length) ap.b=b;
+    _MOV_PEND.push(ap);
+  }
+  _MOV_BORRADOS=[];
+}
+// El servidor confirmó estos: ya van dentro de lo que contesta.
+function _movConfirmar(ids){
+  if(!Array.isArray(ids)||!ids.length||!_MOV_PEND.length) return;
+  var v={}; ids.forEach(function(i){ v[i]=1; });
+  _MOV_PEND=_MOV_PEND.filter(function(m){ return !v[m.i]; });
+}
+// Lo que hay = lo que dice el servidor + lo que él todavía no ha recibido.
+function _movAdoptar(estado){
+  var base=_movValores(estado), suma={};
+  _MOV_PEND.forEach(function(m){
+    Object.keys(m.k||{}).forEach(function(c){ suma[c]=(suma[c]||0)+m.k[c]; });
+  });
+  _MOV_CAMPOS.forEach(function(d){
+    if(!Array.isArray(estado[d[0]])&&!Array.isArray(S[d[0]])) return;
+    (S[d[0]]||[]).forEach(function(r){
+      if(!r||r.id===undefined||r.id===null) return;
+      d[2].forEach(function(c){
+        var k=d[1]+":"+String(r.id)+":"+c;
+        if(base[k]===undefined) return;      // el servidor no lo conoce aún
+        var v=suma[k]?_movRed(base[k]+suma[k]):base[k];
+        if(_movNum(r[c])!==v) r[c]=v;
+      });
+    });
+  });
+  _MOV_FOTO=_movValores(S);
+  _MOV_BORRADOS=[];
+}
+// Un aparato que venía de una versión anterior con operaciones que nunca
+// llegaron al servidor: suben, pero su saldo no se puede saber si ya estaba
+// contado. No se adivina, se DICE cuáles son, y el aviso queda hasta cerrarlo.
+var _MOV_COPIA_VIEJA=false, _MOV_AVISO_KEY="cg_sin_saldo_v1";
+function _movRevisarAtrasadas(estado){
+  if(!_MOV_COPIA_VIEJA) return;
+  _MOV_COPIA_VIEJA=false;
+  var out=[];
+  ["brl","vzla","egresos","egresos_personales","traspasos"].forEach(function(k){
+    if(!Array.isArray(estado[k])) return;
+    var idF=_MERGE_ID_FIELD[k]||"id", hay={}, idas={};
+    estado[k].forEach(function(r){ if(r) hay[r[idF]]=1; });
+    ((estado._deletedMerge||{})[k]||[]).forEach(function(m){ if(m) idas[m.id]=1; });
+    (S[k]||[]).forEach(function(r){
+      if(r&&r[idF]!==undefined&&!hay[r[idF]]&&!idas[r[idF]]&&!_estaBorradoMerge(k,r[idF]))
+        out.push((r.d||r.fecha||"")+" · "+(r.cl||r.motivo||r.mot||r.concepto||"traspaso")+" · "+(r.am||r.monto||""));
+    });
+  });
+  if(out.length) try{ localStorage.setItem(_MOV_AVISO_KEY,JSON.stringify(out.slice(0,60))); }catch(e){}
+}
+function _cerrarAvisoAtrasadas(){
+  try{ localStorage.removeItem(_MOV_AVISO_KEY); }catch(e){}
+  var n=document.getElementById("aviso-atrasadas"); if(n) n.style.display="none";
+}
+function _htmlAvisoAtrasadas(){
+  var l; try{ l=JSON.parse(localStorage.getItem(_MOV_AVISO_KEY)||"null"); }catch(e){}
+  if(!Array.isArray(l)||!l.length) return "";
+  return "<div id='aviso-atrasadas' style='background:var(--am6);border-bottom:2px solid var(--am3);padding:10px 14px;"+
+    "font-size:12.5px;color:var(--avi-tx3);line-height:1.5'>"+
+    "<b>⚠️ "+l.length+" operación(es) de este aparato no habían llegado al servidor.</b> Ya se guardaron, "+
+    "pero los saldos y los lotes <b>no las cuentan</b>. No las borres ni las repitas: compara esas cuentas con el banco y ajusta el saldo:"+
+    "<div style='margin:4px 0 6px;max-height:110px;overflow:auto'>"+l.map(function(x){return _escAud(x);}).join("<br>")+"</div>"+
+    "<button onclick='_cerrarAvisoAtrasadas()' style='background:var(--am3);border:none;color:var(--sobre-color);"+
+    "padding:6px 11px;border-radius:8px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit'>Ya lo revisé</button></div>";
+}
+// Lo que sale en cada PUT /estado. Los apuntes van con el bloque con el que se
+// tomaron, no con los de ahora: si no, un movimiento podría viajar sin su
+// operación.
+function _cuerpoEstado(obj){
+  var e={}; Object.keys(obj).forEach(function(k){ if(k!=="_movs") e[k]=obj[k]; });
+  _MOV_ENVIO=Date.now();
+  return {estado:e,_ts:obj._ts,_proto:_MOV_PROTO,_movs:obj._movs||[]};
+}
+function _movIds(obj){ return ((obj&&obj._movs)||[]).map(function(m){ return m.i; }); }
+// Sin internet lo registrado se queda aquí; cuando vuelve la conexión sube
+// solo, sin esperar a la siguiente operación.
+function _movReintentar(){
+  // Si el servidor dijo que no (sesión vencida, sin permiso), insistir solo
+  // gastaría sus datos: el próximo guardado lo vuelve a intentar.
+  if(!_MOV_PEND.length || _fbSaveTimer || _DOBLE_CORTADA || Date.now()-_MOV_ENVIO<60000) return;
+  _MOV_ENVIO=Date.now();
+  saveData();
+}
+
+function _aplicarEstadoDeApi(estado, ts, movsVistos){
   if(!estado || typeof estado!=="object") return false;
   // "clientes" no cuenta para decidir si el bloque trae algo: puede venir
   // una copia vieja que igual se va a ignorar más abajo, y eso haría pasar
@@ -4406,6 +4563,9 @@ function _aplicarEstadoDeApi(estado, ts){
     console.warn("La API devolvió un estado vacío — se mantiene lo que hay.");
     return false;
   }
+  // ARREGLO 291: lo registrado aquí y sin guardar se apunta ANTES de adoptar.
+  try{ if(_MOV_FOTO) _movCapturar(); _movConfirmar(movsVistos); }catch(e){ console.warn("movimientos:",e); }
+  try{ _movRevisarAtrasadas(estado); }catch(e){ console.warn("atrasadas:",e); }
   // Lo que se devuelve es "¿cambió algo de verdad?", y quien llama lo usa para
   // decidir si repinta. Antes se devolvía true siempre, y eso salía caro:
   // esta función corre también con la RESPUESTA de cada guardado (el servidor
@@ -4502,6 +4662,9 @@ function _aplicarEstadoDeApi(estado, ts){
   }catch(e){}
   _ESTADO_TS = ts||0;
   try{ _podarBorrados(); }catch(e){}
+  // Después de podar y antes de fotografiar: los saldos y los lotes no los
+  // decide qué registro es más nuevo, salen del servidor más lo pendiente.
+  try{ _movAdoptar(estado); }catch(e){ console.warn("saldos:",e); }
   try{ _espejarClientes(); }catch(e){}
   try{ _refotografiar(); }catch(e){}
   // _ESTADO_TS se actualiza pase lo que pase: si no, el sondeo vuelve a bajar
@@ -4570,7 +4733,11 @@ function cargarEstadoDeApi(opciones){
     if(!r.ok) return false;
     return r.json().then(function(d){
       if(!d || !d.ok || !d.estado) return false;
-      var aplicado=_aplicarEstadoDeApi(d.estado, d._ts);
+      // ARREGLO 291: una lectura que salió antes que un guardado puede llegar
+      // después. Es más vieja que lo que ya hay: no se adopta.
+      if(d._ts && _ESTADO_TS && d._ts<_ESTADO_TS) return false;
+      var aplicado=_aplicarEstadoDeApi(d.estado, d._ts, d._movsVistos);
+      _movReintentar();
       if(aplicado){
         console.log("📥 Estado cargado desde la API · _ts:", d._ts);
         _repintarTrasSincronizar();
@@ -4598,7 +4765,7 @@ function sondearApi(opciones){
   }).then(function(d){
     if(!d || !d.ok) return;
     _marcarConexionOK();
-    if(!(d._ts > _ESTADO_TS)) return;    // nada nuevo: no se baja el bloque
+    if(!(d._ts > _ESTADO_TS)){ _movReintentar(); return; }    // nada nuevo: no se baja el bloque
     return cargarEstadoDeApi(opciones);
   }).catch(function(){ _marcarConexionFallo(); });
 }
@@ -4766,6 +4933,9 @@ function _camposEnConflicto(mio, suyo){
     // choque. Si además cambió algo de verdad, el choque sale igual y los
     // enseña dentro.
     if(k==="_mod"||k==="n"||k==="_por"||k==="_porUlt") return;
+    // ARREGLO 291: y estos ya no pueden chocar. Vuelven distintos porque el
+    // servidor sumó lo de los dos aparatos: es lo correcto, no un choque.
+    if(k==="saldo"||k==="restante"||k==="bsRestante") return;
     if(_jsonEstable(mio[k])===_jsonEstable(suyo[k])) return;
     out.push({campo:k, mio:_resumirValor(mio[k]), suyo:_resumirValor(suyo[k]),
               crudoMio:mio[k], crudoSuyo:suyo[k]});
@@ -5476,7 +5646,7 @@ function _dobleEnviarAhora(obj){
   // con lo que iba dentro; si el envío no llega, se devuelve intacto.
   var _tocado=_tomarTocado();
   try{
-    apiFetch("/estado",{method:"PUT",body:{estado:obj,_ts:obj._ts}})
+    apiFetch("/estado",{method:"PUT",body:_cuerpoEstado(obj)})
       .then(function(r){
         // Estos tres se ANOTAN para que se vean en Ajustes, pero NO trancan
         // el guardado: el proximo lo vuelve a intentar. Antes se trababan
@@ -5536,7 +5706,9 @@ function _dobleEnviarAhora(obj){
           try{ _ch=_conflictosConElServidor(obj, d.estado, _tocado); }catch(e){}
           // ARREGLO 67: y la apertura se compara siempre, la haya tocado o no.
           try{ _ch=_ch.concat(_choqueApertura(obj, d.estado, _ch)); }catch(e){}
-          var _cambio=_aplicarEstadoDeApi(d.estado, d._ts);
+          // Un servidor que responde 202 no guardó nada: sigue pendiente.
+          if(!d.error) _movConfirmar(_movIds(obj));
+          var _cambio=_aplicarEstadoDeApi(d.estado, d._ts, d._movsVistos);
           if(_ch.length){
             // Lo que QUEDÓ solo se sabe después de adoptar: se lee de S.
             try{ _completarConLoQueQuedo(_ch); }catch(e){}
@@ -23689,11 +23861,12 @@ function guardarEnServidorYa(){
   // del otro solo por haber pulsado Guardar.
   try{ _marcarTodoLoQueSeFusiona(); _marcarObjetosCambiados(); }catch(e){ console.warn("marcas:",e); }
   S._ts=Date.now();
-  var obj={_ts:S._ts};
+  try{ _movCapturar(); }catch(e){ console.warn("movimientos:",e); }
+  var obj={_ts:S._ts, _movs:_MOV_PEND.slice()};
   _volcarDatos(obj);
   _guardarCopiaLocal(JSON.stringify(obj));   // ARREGLO 289: sin dejar una copia vieja si no cabe
   try{ obj=JSON.parse(JSON.stringify(obj)); }catch(e){}
-  apiFetch("/estado",{method:"PUT",body:{estado:obj,_ts:obj._ts}})
+  apiFetch("/estado",{method:"PUT",body:_cuerpoEstado(obj)})
     .then(function(r){ return r.json().then(function(d){return {estado:r.status,datos:d};}); })
     .then(function(res){
       if(btn){btn.textContent="📤 Guardar";btn.disabled=false;}
@@ -23702,7 +23875,8 @@ function guardarEnServidorYa(){
         return;
       }
       _marcarConexionOK();
-      if(_aplicarEstadoDeApi(res.datos.estado, res.datos._ts)){ try{ R(); }catch(e){} }
+      _movConfirmar(_movIds(obj));
+      if(_aplicarEstadoDeApi(res.datos.estado, res.datos._ts, res.datos._movsVistos)){ try{ R(); }catch(e){} }
       alert("✅ "+totalOps+" operaciones enviadas y fusionadas en el servidor.");
     })
     .catch(function(e){
@@ -25159,7 +25333,8 @@ function saveData(){
     // pasa TODO cambio, y antes de volcar: así viaja en este mismo guardado.
     // Un fallo aquí no puede impedir que se guarde lo demás.
     try{ _capturarCapitalHoy(); }catch(e){ console.warn("foto del capital:",e); }
-    var obj={_ts:Date.now()};
+    try{ _movCapturar(); }catch(e){ console.warn("movimientos:",e); }
+    var obj={_ts:Date.now(), _movs:_MOV_PEND.slice()};
     // Count total ops for integrity check
     obj._opsCount=(S.brl||[]).length+(S.vzla||[]).length+(S.eeuu||[]).length;
     _volcarDatos(obj);
@@ -25253,6 +25428,12 @@ function loadData(){
     });
     // CRÍTICO: cargar _ts para que el listener Firebase sepa cuándo local es más nuevo
     S._ts = saved._ts || 0;
+    // ARREGLO 291: lo pendiente de enviar viene en la misma copia. Una copia de
+    // una versión anterior no lo trae: ahí mandan los saldos del servidor, y
+    // no los de un teléfono que puede llevar días sin sincronizar.
+    _MOV_COPIA_VIEJA = !Array.isArray(saved._movs);
+    _MOV_PEND = Array.isArray(saved._movs) ? saved._movs : [];
+    _MOV_FOTO = _movValores(S);
 
     // ── Detección de NUEVO ARCHIVO ────────────────────────────────
     // Si la versión del archivo cambió, forzar carga desde Firebase
@@ -30039,6 +30220,7 @@ function rMain(){
     _htmlAvisoPisado()+
     _htmlAvisoRechazado()+      // PASO 3: lo que el servidor no dejó guardar
     _htmlAvisoCopiaLocal()+     // ARREGLO 289
+    _htmlAvisoAtrasadas()+      // ARREGLO 291
     _htmlAvisoAperturaFuera()+  // ARREGLO 94
     _htmlAvisoSaldoNegativo()+  // ARREGLO 95
     _htmlAvisoMesSinCerrar()+   // ARREGLO 89
@@ -48669,6 +48851,7 @@ function _unirMarcasBorrado(){
   return fin;
 }
 function _marcarBorradoMerge(campo,id){
+  try{ _MOV_BORRADOS.push([campo,id]); }catch(e){}   // ARREGLO 291
   try{
     if(!S._deletedMerge) S._deletedMerge={};
     if(!S._deletedMerge[campo]) S._deletedMerge[campo]=[];
