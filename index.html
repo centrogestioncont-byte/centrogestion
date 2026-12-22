@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261220_v373";
+var APP_VERSION = "20261222_v374";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -23669,10 +23669,15 @@ function guardarEnServidorYa(){
   if(!apiSesionActiva()){alert("Primero entra con tu correo y clave.");return;}
   var btn=document.getElementById("btn-guardar-ya");
   if(btn){btn.textContent="⏳ Enviando...";btn.disabled=true;}
+  // ARREGLO 289: el botón marca lo que cambió, igual que saveData(). Sin
+  // marcas, la fusión decide por el _ts de todo el bloque, y este botón lo
+  // pone en "ahora": una copia vieja de este aparato le ganaba a lo nuevo
+  // del otro solo por haber pulsado Guardar.
+  try{ _marcarTodoLoQueSeFusiona(); _marcarObjetosCambiados(); }catch(e){ console.warn("marcas:",e); }
   S._ts=Date.now();
   var obj={_ts:S._ts};
   _volcarDatos(obj);
-  try{localStorage.setItem(STORAGE_KEY,JSON.stringify(obj));}catch(e){}
+  _guardarCopiaLocal(JSON.stringify(obj));   // ARREGLO 289: sin dejar una copia vieja si no cabe
   try{ obj=JSON.parse(JSON.stringify(obj)); }catch(e){}
   apiFetch("/estado",{method:"PUT",body:{estado:obj,_ts:obj._ts}})
     .then(function(r){ return r.json().then(function(d){return {estado:r.status,datos:d};}); })
@@ -25152,10 +25157,20 @@ function saveData(){
     // y no se noto hasta contar los registros del servidor.
     obj._ambiente=_API_AMBIENTE_ESPERADO;
     var json=JSON.stringify(obj);
-    localStorage.setItem(STORAGE_KEY, json);
-    localStorage.setItem(STORAGE_KEY+"_bak", json);
     delete obj._ambiente;   // al servidor no le hace falta
+    // ARREGLO 289 (22/12/2026): PRIMERO al servidor, y la copia del
+    // navegador va DESPUÉS y por su cuenta. Antes iban al revés y en el
+    // mismo try: se escribían DOS copias enteras (la normal y la "_bak") y
+    // con sus datos de diciembre cada una mide ~2,65 millones de caracteres.
+    // El navegador deja ~5,24 en total, así que la segunda copia tiraba
+    // QuotaExceededError, el catch de abajo se lo tragaba con un
+    // console.warn, y fbSave() NUNCA SE LLAMABA. Medido en Chrome con su
+    // export del 22/12: 0 envíos al servidor. Lo que registraba se quedaba
+    // solo en el teléfono, y al abrir otra vez cargaba la copia vieja que
+    // sí había cabido: "guardo todo y se retrocede". Empezó cuando sus datos
+    // pasaron de ~2,62 M, a mediados de diciembre.
     fbSave(obj);
+    _guardarCopiaLocal(json);
     // Sincronización en tiempo real — APAGADA POR COMPLETO. Causó pérdida
     // de datos reales (operaciones de agosto). No se vuelve a tocar esto
     // sin que el usuario lo apruebe explícitamente cada vez.
@@ -25165,6 +25180,35 @@ function saveData(){
     try{ localStorage.setItem("_saveCount_v1", String(_saveCount)); }catch(e){}
     if(_saveCount%50===0) autoBackup();
   }catch(e){ console.warn("saveData error:",e); }
+}
+// ARREGLO 289: UNA sola copia en el navegador. La "_bak" era el doble de
+// espacio y es la que reventaba el tope; además, si la normal no se puede
+// escribir, la que se queda es una copia VIEJA, y abrir con ella es volver
+// atrás sin decirlo. Así que: se borra la _bak, se escribe la normal, y si
+// ni así cabe se borra también la normal y se avisa arriba. Lo registrado
+// ya salió al servidor (fbSave va antes), y al abrir se baja de ahí.
+var _COPIA_LOCAL_FALLA=null;
+function _guardarCopiaLocal(json){
+  try{ localStorage.removeItem(STORAGE_KEY+"_bak"); }catch(e){}
+  try{
+    localStorage.setItem(STORAGE_KEY, json);
+    _COPIA_LOCAL_FALLA=null;
+    return true;
+  }catch(e){
+    try{ localStorage.removeItem(STORAGE_KEY); }catch(e2){}
+    _COPIA_LOCAL_FALLA={ts:Date.now(), tam:json.length, motivo:String(e&&e.name||e)};
+    console.warn("Copia local: no cabe ("+json.length+" caracteres). Se borró la vieja; manda el servidor.", e);
+    return false;
+  }
+}
+function _htmlAvisoCopiaLocal(){
+  if(!_COPIA_LOCAL_FALLA) return "";
+  return "<div style='background:var(--am1);border-bottom:2px solid var(--am3);padding:10px 14px;"+
+    "font-size:12.5px;color:var(--tx2);line-height:1.5'>"+
+    "<b>Este aparato ya no tiene espacio para guardar una copia de tus datos.</b> "+
+    "Lo que registras se guarda en el servidor; necesitas conexión para abrir la app. "+
+    "Avísale a soporte."+
+  "</div>";
 }
 function loadData(){
   var raw=localStorage.getItem(STORAGE_KEY)||localStorage.getItem(STORAGE_KEY+"_bak");
@@ -29980,6 +30024,7 @@ function rMain(){
     // fondo de una lista de remesas no es un aviso.
     _htmlAvisoPisado()+
     _htmlAvisoRechazado()+      // PASO 3: lo que el servidor no dejó guardar
+    _htmlAvisoCopiaLocal()+     // ARREGLO 289
     _htmlAvisoAperturaFuera()+  // ARREGLO 94
     _htmlAvisoSaldoNegativo()+  // ARREGLO 95
     _htmlAvisoMesSinCerrar()+   // ARREGLO 89
