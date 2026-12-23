@@ -7879,3 +7879,18 @@ vez saldos y lotes con las cuentas recién cuadradas.
 
 Medido con su export: las nueve pasan al 22 y saldos, lotes, capital y utilidad
 salen idénticos.
+
+---
+
+## La caixinha resta los compromisos y lo que ella ya sacó (ARREGLO 293)
+
+El 23/12 la tarjeta pedía apartar R$ 838,02 con tres compromisos sin pagar
+($65,42) y $265,10 ya sacados de la empresa para ella contra un sueldo de
+$72,74. Su regla (ARREGLO 277) era apartar *"luego de gastos y pagos
+pendientes"*, y `egEmpPend` solo trae los egresos sin pagar.
+
+- **Los pendientes son dos listas**: egresos sin pagar y compromisos de la
+  empresa. `_cmpEmpPendientes()` es UN sitio: lo leen Egresos y la caixinha.
+- **Se resta el MAYOR entre el sueldo y los adelantos** (ARREGLO 284), nunca los
+  dos: el adelanto sale del sueldo.
+- **Solo cambia lo que se sugiere apartar**: ni saldos, ni utilidad, ni sueldo.
