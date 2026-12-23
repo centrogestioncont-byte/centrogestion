@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261222_v377";
+var APP_VERSION = "20261223_v378";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7085,10 +7085,19 @@ function _caixinhaDelMes(mk){
   mk = mk || getMesKeyActual();
   var cm = calcMesCompleto(mk)||{};
   var util   = rd(parseFloat(cm.utilidadEmpresa)||0);
-  var pend   = rd(parseFloat(cm.egEmpPend)||0);
+  // ARREGLO 293: los pendientes son DOS listas. `egEmpPend` solo trae los
+  // egresos sin pagar; los compromisos (VPN, internet…) viven aparte y no se
+  // restaban, así que la tarjeta pedía apartar dinero que ya tenía dueño.
+  var pend   = rd((parseFloat(cm.egEmpPend)||0) +
+                  _cmpEmpPendientes(mk).reduce(function(a,c){return a+(parseFloat(c.usdt)||0);},0));
   // Un mes en pérdida da un sueldo negativo; restarlo SUMARÍA. No hay sueldo.
   var sueldo = rd(Math.max(0, parseFloat(cm.sueldo)||0));
-  var gan    = rd(util - pend - sueldo);
+  // ARREGLO 293: lo que ya sacó de la empresa para ella (ARREGLO 284) SALE del
+  // sueldo, así que se resta el mayor de los dos: restar los dos contaría el
+  // sueldo dos veces, y restar solo el sueldo apartaba dinero que ya salió.
+  var adel   = rd(Math.max(0, parseFloat(cm.egPerAdelanto)||0));
+  var retiro = Math.max(sueldo, adel);
+  var gan    = rd(util - pend - retiro);
   var cx = _cuentaCaixinha();
   var apartado=0;
   if(cx) (S.traspasos||[]).forEach(function(t){
@@ -7097,7 +7106,7 @@ function _caixinhaDelMes(mk){
   apartado=rd(apartado);
   var falta=rd(Math.max(0,gan)-apartado);
   var rate = cx && cx.moneda==="USDT" ? 1 : getRateToUsdt(cx ? cx.moneda : "BRL");
-  return {mes:mk, cx:cx, util:util, pend:pend, sueldo:sueldo, gan:gan,
+  return {mes:mk, cx:cx, util:util, pend:pend, sueldo:sueldo, adel:adel, retiro:retiro, gan:gan,
           apartado:apartado, falta:falta, rate:(rate>0?rate:null),
           mon:(cx?cx.moneda:"BRL")};
 }
@@ -7139,7 +7148,7 @@ function _htmlCaixinha(){
     // El signo va delante del símbolo (usd(), ARREGLO 90): "$-150" se lee raro.
     "Utilidad del mes "+(d.util<0?"−$"+f2(-d.util):"$"+f2(d.util))+
     (d.pend>0.005?" − pendientes $"+f2(d.pend):"")+
-    (d.sueldo>0.005?" − tu sueldo $"+f2(d.sueldo):"")+
+    (d.retiro>0.005?(d.adel>d.sueldo?" − lo que ya sacaste para ti $":" − tu sueldo $")+f2(d.retiro):"")+
     " = <b>"+(d.gan<0?"−$"+f2(-d.gan):"$"+f2(d.gan))+"</b>"+
     " · ya en la caixinha "+_monCaixa(d.apartado,d)+"</div>";
   if(d.falta>0.005){
@@ -7162,14 +7171,14 @@ function _htmlCaixinha(){
     return caja("var(--am4)",
       "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>📦 Hoy no apartes nada.</b> "+
       "<span style='color:var(--tx3)'>"+(d.gan<0
-        ? "El mes va en pérdida y ya apartaste "+_monCaixa(d.apartado,d)+"."
-        : "Ya apartaste "+_monCaixa(-d.falta,d)+" más de lo que lleva ganado el mes.")+
+        ? "Este mes no queda nada para apartar y ya apartaste "+_monCaixa(d.apartado,d)+"."
+        : "Ya apartaste "+_monCaixa(-d.falta,d)+" más de lo que queda del mes.")+
       " No hace falta sacarlo: los próximos días lo recuperan.</span>"+cuenta+"</div>");
   }
   if(d.gan<=0.005){
     return caja("var(--ln)",
       "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>📦 Hoy no se aparta nada:</b> "+
-      "<span style='color:var(--tx3)'>"+(d.gan<0?"el mes va en −$"+f2(-d.gan)+" después de gastos, pendientes y tu sueldo.":"el mes todavía no deja ganancia.")+"</span>"+cuenta+"</div>");
+      "<span style='color:var(--tx3)'>"+(d.gan<0?"el mes va en −$"+f2(-d.gan)+" después de gastos, pendientes y lo tuyo.":"el mes todavía no deja ganancia.")+"</span>"+cuenta+"</div>");
   }
   return caja("var(--ok)",
     "<div style='font-size:12px;line-height:1.5'><b style='color:var(--tx2)'>📦 Caixinha al día:</b> "+
@@ -13095,6 +13104,9 @@ function addMesKey(mk,n){var p=mk.split("-");var y=parseInt(p[0]),m=parseInt(p[1
 function mesKeyActualYM(){var h=new Date();return getMesKeyYM(h.getFullYear(),h.getMonth()+1);}
 function getCompromisosParaMes(mesKey){return(S.compromisos||[]).filter(function(c){if(!c.activo)return false;if(c.mesInicio>mesKey)return false;if(c.mesFin&&c.mesFin<mesKey)return false;return true;});}
 function getCmpPago(cmp,mesKey){return(cmp.pagos||{})[mesKey]||null;}
+// Los compromisos de la EMPRESA sin pagar en ese mes. Lo leen la lista "Por
+// pagar" de Egresos y la caixinha (ARREGLO 293).
+function _cmpEmpPendientes(mesKey){return getCompromisosParaMes(mesKey).filter(function(c){if(c.tipo!=="empresa")return false;var p=getCmpPago(c,mesKey);return !p||!p.pagado;});}
 function getCmpPendientesMes(mesKey){return getCompromisosParaMes(mesKey).filter(function(c){var p=getCmpPago(c,mesKey);return !p||!p.pagado;}).reduce(function(a,c){return a+(parseFloat(c.usdt)||0);},0);}
 
 function saveCompromiso(){
@@ -42742,11 +42754,7 @@ function rEgresos(){
   }).join("");
 
   // ── Pendientes empresa (Pagos Programados / compromisos) — mismo mes ──
-  var cmpsEmpPend=getCompromisosParaMes(mesKey).filter(function(c){
-    if(c.tipo!=="empresa") return false;
-    var pago=getCmpPago(c,mesKey);
-    return !pago||!pago.pagado;
-  });
+  var cmpsEmpPend=_cmpEmpPendientes(mesKey);
   var cmpEmpPendUsdt=Math.round(cmpsEmpPend.reduce(function(a,c){return a+(parseFloat(c.usdt)||0);},0)*100)/100;
   var pendRowsCmp=cmpsEmpPend.map(function(c){
     return "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--ln2d)'>"+

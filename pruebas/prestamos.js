@@ -16665,7 +16665,7 @@ console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro prést
 // de mentira: lo que se prueba es la cuenta, no el dibujado.
 {
   console.log("\n— ARREGLO 277 · caixinha de la ganancia —");
-  const src=["_cuentaCaixinha","_usdtTraspasoCaixa","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n");
+  const src=["getCompromisosParaMes","getCmpPago","_cmpEmpPendientes","_cuentaCaixinha","_usdtTraspasoCaixa","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n");
   const ctx={S:null, cm:null, rate:5};
   const api=new Function("ctx",
     "var S; var calcMesCompleto=function(){return ctx.cm;};"+
@@ -16699,6 +16699,20 @@ console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro prést
   ctx.cm={utilidadEmpresa:200,egEmpPend:30,sueldo:60};
   d=api.mes();
   ok(d.gan===110 && d.falta===-10, "se restan los gastos pendientes y el sueldo: 200 − 30 − 60 = 110", d);
+  // ARREGLO 293 · los compromisos sin pagar y lo que ya sacó para ella
+  S.compromisos=[
+    {id:"a",tipo:"empresa",activo:true,usdt:20,mesInicio:"2026-11",mesFin:"2026-12",pagos:{}},
+    {id:"b",tipo:"empresa",activo:true,usdt:7,mesInicio:"2026-11",mesFin:null,pagos:{"2026-12":{pagado:true}}},
+    {id:"c",tipo:"personal",activo:true,usdt:9,mesInicio:"2026-11",mesFin:null,pagos:{}},
+    {id:"d",tipo:"empresa",activo:false,usdt:5,mesInicio:"2026-11",mesFin:null,pagos:{}}];
+  d=api.mes();
+  ok(d.pend===50 && d.gan===90, "293: se resta el compromiso de empresa sin pagar (20); ni el pagado, ni el personal, ni el inactivo", d);
+  ctx.cm={utilidadEmpresa:200,egEmpPend:30,sueldo:60,egPerAdelanto:40};
+  ok(api.mes().gan===90, "293: un adelanto menor que el sueldo sale del sueldo: no se resta otra vez", api.mes());
+  ctx.cm={utilidadEmpresa:200,egEmpPend:30,sueldo:60,egPerAdelanto:100};
+  ok(api.mes().gan===50, "293: si sacó más que su sueldo, se resta lo que sacó (100), no los dos", api.mes());
+  ok(/_cmpEmpPendientes\(mesKey\)/.test(sinComentarios(sacarFuncion("rEgresos"))), "293: Egresos y la caixinha leen los mismos compromisos pendientes");
+  S.compromisos=[];
   // un mes en pérdida: el sueldo negativo no suma
   ctx.cm={utilidadEmpresa:-50,egEmpPend:0,sueldo:-15};
   d=api.mes();
