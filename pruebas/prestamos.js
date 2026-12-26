@@ -17133,5 +17133,23 @@ console.log("\nARREGLO 295 · el nombre de una mercancía se cambia sin mover na
   ok((HTML.match(/bVerPar\+bNombre\+/g)||[]).length===2, "el botón sale en la vendida y en la que está en mano");
 }
 
+// ── ARREGLO 298 · la fecha de una parcela se corrige sin mover nada ──
+console.log("\nARREGLO 298 · la fecha de vencimiento de una parcela");
+{
+  const correr=(resp,puede=true,pagada=false)=>{
+    const S={articulos:[{id:4,nombre:"CAJA 4"}],artCuotas:[{id:"q1",artId:4,n:1,nTotal:2,isoFecha:"2026-12-07",fecha:"07/12/26",monto:332.18,pagada,pagos:[{monto:242}]},{id:"q2",artId:4,n:2,nTotal:2,isoFecha:"2027-01-07",fecha:"07/01/27",monto:332.18,pagos:[{monto:242}]}],cuentas:[{id:"c",saldo:181.06}],inventarioUsdt:[{id:1,bsRestante:36}]};
+    const resto=()=>JSON.stringify([Object.assign({},S.artCuotas[0],{isoFecha:0,fecha:0}),S.artCuotas[1],S.articulos,S.cuentas,S.inventarioUsdt]), a0=resto();
+    let g=0; const env={S,permisoEdicion:()=>puede,_artDe:()=>S.articulos[0],prompt:()=>resp,alert:()=>{},logAudit:()=>{},saveData:()=>g++,R:()=>{}};
+    const n=Object.keys(env);
+    new Function(...n,["_isoDeDDMMAA","_ddmmaaDeIso","editarFechaParcelaArt"].map(sacarFuncion).join("\n")+"\neditarFechaParcelaArt('q1');")(...n.map(k=>env[k]));
+    return {f:S.artCuotas[0].fecha,iso:S.artCuotas[0].isoFecha,g,igual:resto()===a0};
+  };
+  const b=correr("07/01/27");
+  ok(b.f==="07/01/27" && b.iso==="2027-01-07" && b.g===1 && b.igual, "cambia las dos formas de la fecha y nada más", JSON.stringify(b));
+  ok(["3-2-2027","03.02.27","3/2/27"].every(x=>{const r=correr(x);return r.f==="03/02/27"&&r.iso==="2027-02-03";}), "acepta 3-2-2027, 03.02.27 y 3/2/27");
+  ok([null,"","abc","31/02/27","15/13/27","0/1/27","07/01","07/12/26"].every(x=>{const r=correr(x);return r.iso==="2026-12-07"&&!r.g;}), "cancelar, una fecha que no existe o la misma no guarda nada");
+  ok(!correr("07/01/27",false).g && !correr("07/01/27",true,true).g, "sin permiso o ya pagada, tampoco");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
