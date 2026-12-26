@@ -2385,8 +2385,12 @@ ok(F.tasaDeReferencia("BRL").tasa === 5,
 const enDias = (n) => { const d = new Date(Date.now() + n*86400000);
   return String(d.getMonth()+1).padStart(2,"0") + "/" + String(d.getDate()).padStart(2,"0"); };
 const anioHoy = parseInt(F.td().slice(0,4), 10);
-ok(F._isoDeLote({ fecha: enDias(5) }).slice(0,4) === String(anioHoy),
-   "un lote adelantado cinco dias es de este año", F._isoDeLote({ fecha: enDias(5) }));
+// En la última semana de diciembre, "dentro de cinco días" ya es enero del año
+// que viene (la regla del ARREGLO 51): el año sale de esa fecha, no de hoy.
+// Escrito con el año de hoy, esta prueba fallaba sola del 25 al 31 de diciembre.
+const anioEn = (n) => String(new Date(Date.now() + n*86400000).getFullYear());
+ok(F._isoDeLote({ fecha: enDias(5) }).slice(0,4) === anioEn(5),
+   "un lote adelantado cinco dias es del año de esa fecha", F._isoDeLote({ fecha: enDias(5) }));
 // La regla, dicha como invariante para que valga se corra el dia que se corra:
 // ninguna fecha deducida puede quedar a mas de 30 dias por delante de hoy.
 [7, 45, 120, 200, 300].forEach(function(n){
@@ -2395,7 +2399,8 @@ ok(F._isoDeLote({ fecha: enDias(5) }).slice(0,4) === String(anioHoy),
      "un lote a " + n + " dias por delante no se deduce mas alla de 30", iso);
   ok(iso.slice(5) === enDias(n).split("/")[0] + "-" + enDias(n).split("/")[1],
      "  y conserva su dia y su mes", iso + " vs " + enDias(n));
-  ok(iso.slice(0,4) === String(anioHoy) || iso.slice(0,4) === String(anioHoy - 1),
+  ok(iso.slice(0,4) === String(anioHoy) || iso.slice(0,4) === String(anioHoy - 1) ||
+     (n <= 30 && iso.slice(0,4) === anioEn(n)),
      "  y cae en este año o en el anterior, nunca mas lejos", iso);
 });
 ok(F._isoDeLote({ fecha: "09/12", fechaIso: "2024-09-12" }) === "2024-09-12",
