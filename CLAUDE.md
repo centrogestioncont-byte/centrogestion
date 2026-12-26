@@ -7958,3 +7958,12 @@ pasó de "hay de más" a pedir R$ 212: *"ese dinero aún no lo tengo"*.
   enero, se aparta en enero. Un pago "sin cobro" de socio no cuenta.
 - **Solo ventas desde el 01/12/2026** (`_FIADO_DESDE`): las de noviembre ya
   contaron enteras y sus cobros se apartarían dos veces.
+
+---
+
+## La fecha de una parcela se corrige con ✏️ (ARREGLO 298)
+
+La Caja 4 vencía el 07/01 y el 03/02 y la app decía 07/12 y 07/01: las fechas
+solo se escribían al registrar la compra. **✏️** en cada parcela sin pagar
+(`editarFechaParcelaArt`) cambia `isoFecha` y `fecha`, y nada más. Una fecha que
+no existe (31/02) no se guarda.
