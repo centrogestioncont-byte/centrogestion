@@ -7921,3 +7921,12 @@ otro préstamo activo de la misma persona y moneda, y nunca más de lo que debe.
 Medido en Chromium con sus números, a 412 y 1.280 px: 118,82 · 272,81 ·
 1.500,37 (total 1.892 antes y después), cuenta y lotes idénticos, y aguanta que
 el servidor conteste con los datos viejos.
+
+---
+
+## Cambiar el nombre de una mercancía (ARREGLO 295)
+
+Puso "CAJA 3" a la que era la cuarta y no había dónde corregirlo. **🏷️ Cambiar
+nombre** sale detrás de ⋯, vendida o en mano (`editarNombreArt`). Cambia solo el
+nombre: ni cuentas, ni lotes, ni ganancia. Los egresos ya registrados conservan
+el nombre que tenían.

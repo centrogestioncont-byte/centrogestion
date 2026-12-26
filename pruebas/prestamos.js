@@ -17056,5 +17056,22 @@ console.log("\n· ARREGLO 291 — los saldos se suman, no se reemplazan\n");
      ap.indexOf("_movAdoptar(estado)")<ap.indexOf("_refotografiar()"), "al adoptar: apuntar, fusionar, sumar y fotografiar, en ese orden");
 }
 
+// ── ARREGLO 295 · cambiar el nombre de una mercancía ──
+console.log("\nARREGLO 295 · el nombre de una mercancía se cambia sin mover nada");
+{
+  const correr=(resp,puede=true)=>{
+    const S={articulos:[{id:"a1",nombre:"CAJA 3 DE PRODUCTOS",estado:"vendido",venta:{monto:1772,montoUsdt:316}}],cuentas:[{id:"c",saldo:181.06}],inventarioUsdt:[{id:1,bsRestante:36}]};
+    const otro=()=>JSON.stringify([Object.assign({},S.articulos[0],{nombre:0}),S.cuentas,S.inventarioUsdt]), antes=otro();
+    let guardo=0; const env={S,permisoEdicion:()=>puede,_artDe:id=>S.articulos.find(a=>String(a.id)===String(id)),prompt:()=>resp,alert:()=>{},logAudit:()=>{},saveData:()=>guardo++,R:()=>{}};
+    const n=Object.keys(env);
+    new Function(...n, sacarFuncion("editarNombreArt")+"\neditarNombreArt('a1');")(...n.map(k=>env[k]));
+    return {nom:S.articulos[0].nombre, guardo, igual:otro()===antes};
+  };
+  const b=correr("  caja 4 de productos ");
+  ok(b.nom==="CAJA 4 DE PRODUCTOS" && b.guardo===1 && b.igual, "cambia el nombre, guarda, y no toca venta, cuentas ni lotes", JSON.stringify(b));
+  ok([correr(null),correr("   "),correr("CAJA 3 DE PRODUCTOS"),correr("X",false)].every(x=>x.nom==="CAJA 3 DE PRODUCTOS"&&!x.guardo), "cancelar, dejarlo vacío o no tener permiso no cambia nada");
+  ok((HTML.match(/bVerPar\+bNombre\+/g)||[]).length===2, "el botón sale en la vendida y en la que está en mano");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
