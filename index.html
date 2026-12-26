@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261226_v381";
+var APP_VERSION = "20261226_v383";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -7077,6 +7077,59 @@ function _usdtTraspasoCaixa(t, cx){
   }
   return entra ? u : -u;
 }
+// ── ARREGLO 297 (26/12/2026) · solo se aparta la ganancia YA COBRADA ───────
+// Sus palabras: "ese dinero aún no lo tengo y lo está contando como que ya
+// está en mi cuenta". Vendió fiada la Caja 4 (ganancia 159,65, cobrado el 15 %)
+// y la tarjeta pasó de "hay de más" a pedir R$ 212.
+//
+// La UTILIDAD no cambia: la venta se hizo ese mes (ARREGLO 143). Lo que cambia
+// es lo que se pide apartar: cada abono trae su parte de la ganancia, en el mes
+// en que entra. Una venta con pérdida cuenta entera desde el primer día.
+//
+// Solo ventas desde _FIADO_DESDE: la ganancia de las anteriores ya contó
+// entera en su mes, y contar sus cobros ahora la apartaría dos veces.
+var _FIADO_DESDE = "2026-12-01";
+// Qué parte (0 a 1) de una venta fiada ha entrado, por mes: {"2026-12":0.15}.
+// Un pago "sin cobro" de socio no cuenta: ese dinero no entró nunca.
+function _cobradoVentaPorMes(a){
+  var v=a.venta, q=null, out={}, total, suma=0;
+  var mesDe=function(f){
+    f=String(f||"");
+    return /^\d{4}-/.test(f) ? _mesKeyISO(f) : _mesDeMercancia({fecha:f});
+  };
+  var mas=function(mes,n){ if(n>0){ mes=mes||_mesDeMercancia(v); out[mes]=(out[mes]||0)+n; suma+=n; } };
+  if(v.cobro==="prestamo") q=(S.prestamos||[]).find(function(x){return String(x.id)===String(v.prestamoId);});
+  else q=(S.cuentasCobrar||[]).find(function(x){return String(x.id)===String(v.cobrarId);});
+  if(!q) return out;
+  total=parseFloat(q.monto)||0;
+  if(!(total>0)) return out;
+  (q.abonos||[]).forEach(function(ab){ if(!ab.sinCobro) mas(mesDe(ab.fecha), parseFloat(ab.monto)||0); });
+  if(v.cobro==="prestamo") mas("", parseFloat(q.ent)||0);
+  // Cerrado de una vez, sin abono por lo que faltaba (✓ Cobrado).
+  if((q.estado==="cobrado"||q.estado==="pagado") && !q.saldadoSinCobro) mas(mesDe(q.fechaCobro||q.fechaPago), total-suma);
+  Object.keys(out).forEach(function(k){ out[k]=out[k]/Math.max(total,suma); });
+  return out;
+}
+// Lo que hay que quitarle al mes (ganado y no cobrado) y lo que hay que
+// sumarle (cobrado este mes de lo vendido en otro).
+function _fiadoDelMes(mk){
+  var sin=0, antes=0;
+  (S.articulos||[]).forEach(function(a){
+    var v=a.venta;
+    if(a.estado!=="vendido" || !v || v.cobro==="contado") return;
+    var mv=_mesDeMercancia(v);
+    if(!mv || mv>mk || mv<_FIADO_DESDE.slice(0,7)) return;
+    var g=(parseFloat(v.montoUsdt)||0)-_costoArticulo(a);
+    if(!(g>0)) return;
+    var c=_cobradoVentaPorMes(a);
+    if(mv===mk){
+      // Lo abonado antes de la venta también es dinero que ya tiene.
+      var f=Object.keys(c).reduce(function(t,k){ return k<=mk ? t+c[k] : t; },0);
+      sin+=g*Math.max(0,1-f);
+    } else antes+=g*(c[mk]||0);
+  });
+  return {sin:Math.round(sin*100)/100, antes:Math.round(antes*100)/100};
+}
 // La cuenta de UN sitio: la leen la tarjeta del Resumen y el botón Apartar.
 // Calculada aparte en el botón, un redondeo distinto apartaría un número que
 // no es el que ella está leyendo (el 34,27 contra el 34,28).
@@ -7097,7 +7150,8 @@ function _caixinhaDelMes(mk){
   // sueldo dos veces, y restar solo el sueldo apartaba dinero que ya salió.
   var adel   = rd(Math.max(0, parseFloat(cm.egPerAdelanto)||0));
   var retiro = Math.max(sueldo, adel);
-  var gan    = rd(util - pend - retiro);
+  var fi     = _fiadoDelMes(mk);   // ARREGLO 297
+  var gan    = rd(util - fi.sin + fi.antes - pend - retiro);
   var cx = _cuentaCaixinha();
   var apartado=0;
   if(cx) (S.traspasos||[]).forEach(function(t){
@@ -7107,6 +7161,7 @@ function _caixinhaDelMes(mk){
   var falta=rd(Math.max(0,gan)-apartado);
   var rate = cx && cx.moneda==="USDT" ? 1 : getRateToUsdt(cx ? cx.moneda : "BRL");
   return {mes:mk, cx:cx, util:util, pend:pend, sueldo:sueldo, adel:adel, retiro:retiro, gan:gan,
+          fiado:fi.sin, cobradoAntes:fi.antes,
           apartado:apartado, falta:falta, rate:(rate>0?rate:null),
           mon:(cx?cx.moneda:"BRL")};
 }
@@ -7147,6 +7202,8 @@ function _htmlCaixinha(){
   var cuenta="<div style='font-size:11px;color:var(--tx4);line-height:1.6;margin-top:3px'>"+
     // El signo va delante del símbolo (usd(), ARREGLO 90): "$-150" se lee raro.
     "Utilidad del mes "+(d.util<0?"−$"+f2(-d.util):"$"+f2(d.util))+
+    (d.fiado>0.005?" − ganancia de ventas fiadas, aún sin cobrar $"+f2(d.fiado):"")+
+    (d.cobradoAntes>0.005?" + cobrado de ventas fiadas de otros meses $"+f2(d.cobradoAntes):"")+
     (d.pend>0.005?" − pendientes $"+f2(d.pend):"")+
     (d.retiro>0.005?(d.adel>d.sueldo?" − lo que ya sacaste para ti $":" − tu sueldo $")+f2(d.retiro):"")+
     " = <b>"+(d.gan<0?"−$"+f2(-d.gan):"$"+f2(d.gan))+"</b>"+
@@ -15721,6 +15778,34 @@ function editarNombreArt(id){
   saveData(); R();
 }
 
+// ARREGLO 298 · CORREGIR CUÁNDO VENCE UNA PARCELA
+// ──────────────────────────────────────────────────────────────────
+// Sus palabras del 26/12, con la Caja 4: "una se vence el 07-01 y la otra el
+// 03/02, no veo ahí esas fechas". La primera quedó con el día de la compra y
+// las fechas solo se escribían al registrar. Cambia SOLO el vencimiento: ni
+// montos, ni lo abonado, ni cuentas, ni lotes.
+function editarFechaParcelaArt(cuotaId){
+  if(!permisoEdicion()) return;
+  var c=(S.artCuotas||[]).find(function(x){return String(x.id)===String(cuotaId);});
+  if(!c||c.pagada) return;
+  var viejo=String(c.fecha||"");
+  var txt=prompt("¿Cuándo vence la parcela "+c.n+"/"+c.nTotal+"? (día/mes/año)\n\nCambia solo la fecha: ningún saldo se mueve.", viejo);
+  if(txt===null) return;
+  txt=txt.trim().replace(/[-.]/g,"/");
+  var m=/^(\d{1,2})\/(\d{1,2})\/(\d{2}|20\d{2})$/.exec(txt), iso="";
+  if(m){
+    iso=_isoDeDDMMAA(txt);
+    // El 31/02 no existe: Date lo correría a marzo sin decirlo.
+    var d=new Date(parseInt(iso.slice(0,4),10), parseInt(m[2],10)-1, parseInt(m[1],10));
+    if(d.getMonth()!==parseInt(m[2],10)-1 || d.getDate()!==parseInt(m[1],10)) iso="";
+  }
+  if(!iso){ alert("No entiendo la fecha «"+txt+"».\n\nEscríbela como 07/01/27. No cambié nada."); return; }
+  if(iso===c.isoFecha) return;
+  c.isoFecha=iso; c.fecha=_ddmmaaDeIso(iso);
+  logAudit("MERCANCIA_FECHA_PARCELA", "Parcela "+c.n+"/"+c.nTotal+" de "+((_artDe(c.artId)||{}).nombre||"")+": "+viejo+" → "+c.fecha);
+  saveData(); R();
+}
+
 // ARREGLO 271 · EDITAR EL PRECIO DE UNA MERCANCÍA QUE SALIÓ COMO PRÉSTAMO
 // ──────────────────────────────────────────────────────────────────
 // Sus palabras del 29/11: "lo vendí menos de lo que dije al principio, ya me
@@ -16590,7 +16675,8 @@ function _filaArticulo(a){
                   "<div style='display:flex;justify-content:space-between;gap:10px;align-items:center'>"+
                     "<div>"+
                       "<b style='color:"+(c.pagada?"var(--ok)":"var(--tx2)")+"'>"+(c.pagada?"✅ ":"")+"Parcela "+c.n+"/"+c.nTotal+"</b>"+
-                      "<span style='color:var(--tx4);font-size:10.5px'> · "+_escAud(c.fecha)+"</span>"+
+                      "<span style='color:var(--tx4);font-size:10.5px'> · "+(c.pagada?"":"vence ")+_escAud(c.fecha)+"</span>"+
+                      (c.pagada?"":"<button onclick='editarFechaParcelaArt(\""+idC+"\")' title='Cambiar la fecha de vencimiento' style='margin-left:6px;padding:4px 9px;border:1px solid var(--ln);border-radius:6px;background:var(--sup);color:var(--tx3);font-size:11px;cursor:pointer;font-family:inherit'>✏️</button>")+
                       (c.interes>0?"<span style='color:var(--tx4);font-size:10.5px'> · "+f2(c.monto)+"+"+f2(c.interes)+" int.</span>":"")+
                       (conAbono?"<div style='font-size:10.5px;color:var(--avi-tx2);margin-top:1px'>de "+f2(tot)+" · abonado "+f2(fa.abonado)+"</div>":"")+
                     "</div>"+
