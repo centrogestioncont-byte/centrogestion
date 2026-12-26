@@ -7894,3 +7894,39 @@ pendientes"*, y `egEmpPend` solo trae los egresos sin pagar.
 - **Se resta el MAYOR entre el sueldo y los adelantos** (ARREGLO 284), nunca los
   dos: el adelanto sale del sueldo.
 - **Solo cambia lo que se sugiere apartar**: ni saldos, ni utilidad, ni sueldo.
+
+---
+
+## Mover un abono a otro préstamo (ARREGLO 294)
+
+El 26/12, con YELIMAR: tres abonos de la Caja 3 apuntados en el Lote 2 (saldado)
+y en el Lote 3 de Avon. *"Todos los saldos están como debería, solo quiero que se
+refleje donde debe."* Borrar y registrar otra vez quita el lote de unos reales ya
+gastados y crea otro con dinero que no existe, con fecha de hoy.
+
+**↪ Mover** sale en cada abono, también en los saldados: entero o una parte, a
+otro préstamo activo de la misma persona y moneda, y nunca más de lo que debe.
+
+- **Es la mudanza del 275** (`_aplicarPasarAbonos`), eligiendo qué abono. No mueve
+  cuentas ni lotes, y **`loteRef` no se renombra**: lotes y traspasos lo usan.
+- **`_datosMoverAbono()` es UN sitio**: lo leen la vista previa, la pregunta y
+  la aplicación. El que lo pierde vuelve a "activo" si ya no queda cubierto.
+- **No se mueve** un pago "sin cobro" de socio ni uno con premio por adelantar.
+- **Un abono partido saca del lote SOLO su parte** al borrarlo
+  (`_sacarLoteDeCobro`), con la misma tasa; la última parte se lleva el lote.
+  Antes, borrar la original quitaba también el dinero de la otra. La parte que
+  pasó dice de qué lote es en `loteParteDe`. Las partidas por el 275 antes de
+  esto no lo llevan: al borrarlas sale solo el dinero de la cuenta.
+
+Medido en Chromium con sus números, a 412 y 1.280 px: 118,82 · 272,81 ·
+1.500,37 (total 1.892 antes y después), cuenta y lotes idénticos, y aguanta que
+el servidor conteste con los datos viejos.
+
+---
+
+## Cambiar el nombre de una mercancía (ARREGLO 295)
+
+Puso "CAJA 3" a la que era la cuarta y no había dónde corregirlo. **🏷️ Cambiar
+nombre** sale detrás de ⋯, vendida o en mano (`editarNombreArt`). Cambia solo el
+nombre: ni cuentas, ni lotes, ni ganancia. Los egresos ya registrados conservan
+el nombre que tenían.
