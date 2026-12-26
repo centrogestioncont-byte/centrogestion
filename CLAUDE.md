@@ -7943,3 +7943,18 @@ pasarle una parte. Lo que debe, las cuentas y los lotes no cambian.
 - **Un abono puede llevar dinero de varios lotes**: el suyo (`loteRef` o
   `loteParteDe`) y `lotePartes` (`{ref,pago,de}`). Cuánto es de cada uno lo dice
   `_fuentesAbono()` y nadie más; borrar y partir pasan por ahí.
+
+---
+
+## De una venta fiada solo se aparta lo cobrado (ARREGLO 297)
+
+El 26/12 vendió fiada la Caja 4 (ganancia 159,65, cobrado el 15 %) y la caixinha
+pasó de "hay de más" a pedir R$ 212: *"ese dinero aún no lo tengo"*.
+
+- **La utilidad y el sueldo no cambian** (la venta cuenta en su mes, ARREGLO
+  143). Solo cambia lo que se pide apartar, en `_caixinhaDelMes()`.
+- **Cada abono trae su parte de la ganancia, en el mes en que entra**
+  (`_fiadoDelMes`, `_cobradoVentaPorMes`): vendido en diciembre y pagado en
+  enero, se aparta en enero. Un pago "sin cobro" de socio no cuenta.
+- **Solo ventas desde el 01/12/2026** (`_FIADO_DESDE`): las de noviembre ya
+  contaron enteras y sus cobros se apartarían dos veces.
