@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261223_v378";
+var APP_VERSION = "20261226_v379";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -11111,11 +11111,39 @@ function _salirCobroPrestamo(reg){
   var pago=parseFloat(reg.montoPago!==undefined?reg.montoPago:reg.monto)||0;
   if(reg.entraSaldo){
     creditCuentaRep(reg.cuentaId,-pago);
-    if(reg.loteRef) quitarLoteDeRemesa(reg.loteRef);
+    _sacarLoteDeCobro(reg,pago);
   } else ajusteCuentaEgreso(reg.cuentaId,-pago);
+}
+// ── ARREGLO 294 · un abono partido saca del lote SOLO su parte ─────────────
+//
+// Un abono repartido entre dos préstamos (ARREGLO 275 y "Mover") tiene UN lote
+// para las dos partes. Antes, borrar la parte original quitaba el lote entero
+// —también el dinero de la otra parte— y borrar la otra no bajaba nada, así que
+// el inventario dejaba de seguir a la cuenta. Ahora cada parte se lleva lo
+// suyo, con la misma tasa, y la última se lleva el lote.
+//  · La parte que pasó no lleva loteRef: dice de qué lote es en loteParteDe.
+//  · Si esa parte ya se gastó, el restante no baja de 0.
+function _loteDeCobroPartido(reg,pago){
+  var ref=reg&&(reg.loteRef||reg.loteParteDe);
+  if(!ref) return null;
+  var l=(S.inventarioUsdt||[]).concat(S.inventarioUsdt_cerrado||[]).find(function(r){return r.origenRemesa===ref;});
+  return (l && (parseFloat(l.bs)||0)>pago+0.01) ? l : null;
+}
+function _sacarLoteDeCobro(reg,pago){
+  var ref=reg.loteRef||reg.loteParteDe;
+  if(!ref) return;
+  var l=_loteDeCobroPartido(reg,pago);
+  if(!l){ quitarLoteDeRemesa(ref); return; }
+  var bs=parseFloat(l.bs)||0, k=(bs-pago)/bs;
+  var r4d=function(x){ return Math.round((parseFloat(x)||0)*k*10000)/10000; };
+  l.usdt=r4d(l.usdt); if(l.neto!==undefined) l.neto=r4d(l.neto);
+  l.bs=Math.round((bs-pago)*100)/100;
+  l.bsRestante=Math.max(0,Math.round(((parseFloat(l.bsRestante)||0)-pago)*100)/100);
 }
 // Si el lote que dejó ya se gastó en parte, se dice antes de borrar.
 function _txtLoteCobroGastado(reg){
+  var _pg=parseFloat(reg&&(reg.montoPago!==undefined?reg.montoPago:reg.monto))||0;
+  if(_loteDeCobroPartido(reg,_pg)) return "\n\n⚠️ Este abono está repartido entre dos préstamos. Sale de la cuenta solo esta parte ("+f2(_pg)+"); la otra parte y su lote se quedan.";
   var g=reg&&reg.loteRef?_loteDeRemesaGastado(reg.loteRef):null;
   return g?"\n\n⚠️ El dinero que entró por aquí ya se gastó en parte ("+f2(g.gastado)+" de "+f2(g.cap)+" "+(g.lote.moneda||"")+"). Su lote se quita entero.":"";
 }
@@ -15746,6 +15774,8 @@ function _aplicarPasarAbonos(p, q, plan){
       var pago=parseFloat(ab.montoPago!==undefined?ab.montoPago:ab.monto)||0;
       var pagoPasa=m>0?Math.round(pago*x.monto/m*100)/100:0;
       reg=Object.assign({},ab,{id:nuevoId(ab.id), monto:Math.round(x.monto*100)/100, montoPago:pagoPasa, partidoDe:ab.id});
+      // ARREGLO 294: sin loteRef, pero sabe de qué lote es su parte.
+      if(ab.loteRef||ab.loteParteDe) reg.loteParteDe=ab.loteRef||ab.loteParteDe;
       delete reg.loteRef;
       ab.monto=Math.round((m-x.monto)*100)/100;
       if(ab.montoPago!==undefined) ab.montoPago=Math.round((pago-pagoPasa)*100)/100;
@@ -15760,6 +15790,126 @@ function _aplicarPasarAbonos(p, q, plan){
   var baseQ=parseFloat(q.monto||q.sal)||0;
   var moraQ=(typeof moraPendiente==="function")?moraPendiente(q):0;
   if(abQ>=baseQ-0.004 && moraQ<=0.009 && q.estado!=="pagado"){ q.estado="pagado"; q.fechaPago=td(); q.montoCobrado=Math.round(abQ*100)/100; }
+}
+// ── ARREGLO 294 · Mover un abono a otro préstamo ───────────────────────────
+//
+// El 26/12, con YELIMAR: tres abonos de la Caja 3 quedaron apuntados en el
+// Lote 2 (ya saldado) y en el Lote 3 de Avon. "Todos los saldos están como
+// debería, solo quiero que se refleje donde debe." Borrar y registrar otra vez
+// no sirve: el borrado quita el lote de unos reales que ya se gastaron y el
+// registro crea otro con dinero que no existe, y con fecha de hoy.
+//
+// Es la misma mudanza del ARREGLO 275 (_aplicarPasarAbonos), pero eligiendo
+// QUÉ abono y a DÓNDE. Ninguna cuenta y ningún lote se mueven: el abono se
+// lleva su loteRef tal cual (no se renombra: lotes y traspasos lo usan).
+//  · Destino: activo, de la misma persona y moneda (_destinosAbonoSobrante), y
+//    nunca más de lo que debe.
+//  · El que lo pierde vuelve a "activo" si ya no queda cubierto.
+//  · Un pago "sin cobro" de socio o con premio por adelantar no se mueve: no es
+//    (solo) dinero que entró, es un trato de ESE préstamo.
+function _abonoSePuedeMover(p,ab){
+  return !!ab && !ab.sinCobro && !((parseFloat(ab.premio)||0)>0) && !p.saldadoSinCobro && (parseFloat(ab.monto)||0)>0;
+}
+function _btnMoverAbono(p,ab){
+  if(!_abonoSePuedeMover(p,ab)) return "";
+  return "<button onclick='abrirMoverAbono(\""+_jsAttr(p.id)+"\",\""+_jsAttr(ab.id)+"\")' class='bk-btn ghost' style='flex-shrink:0' title='Mover a otro préstamo'>↪ Mover</button>";
+}
+function _rotMovido(ab){
+  if(!ab||!ab.movidoDe) return "";
+  var o=(S.prestamos||[]).find(function(x){return String(x.id)===String(ab.movidoDe);});
+  return "<div style='font-size:10.5px;color:var(--tx4);margin-top:1px'>↪ vino de "+_escAud(o?_nombrePrPaso(o):"otro préstamo")+"</div>";
+}
+function abrirMoverAbono(pid,aid){
+  if(!permisoEdicion()) return;
+  if(S._movAb && S._movAb.p===String(pid) && S._movAb.ab===String(aid)){ S._movAb=null; R(); return; }
+  var p=(S.prestamos||[]).find(function(x){return String(x.id)===String(pid);});
+  var ab=p&&(p.abonos||[]).find(function(x){return String(x.id)===String(aid);});
+  if(!ab||!_abonoSePuedeMover(p,ab)) return;
+  var ds=_destinosAbonoSobrante(p);
+  if(!ds.length){ alert((p.desc||"Este cliente")+" no tiene otro préstamo activo en "+(p.mon||"USDT")+" que reciba este abono."); return; }
+  // Lo que el formulario enseña al abrirse queda guardado al abrirse (ARREGLO 143).
+  S._movAb={p:String(pid), ab:String(aid), q:ds.length===1?String(ds[0].p.id):"", monto:Math.round((parseFloat(ab.monto)||0)*100)/100};
+  R();
+}
+// Las cuentas del movimiento, SIN tocar nada: las leen la vista previa, la
+// pregunta final y la aplicación.
+function _datosMoverAbono(){
+  var m=S._movAb; if(!m) return {error:"Nada que mover."};
+  var p=(S.prestamos||[]).find(function(x){return String(x.id)===m.p;});
+  var ab=p&&(p.abonos||[]).find(function(x){return String(x.id)===m.ab;});
+  if(!ab||!_abonoSePuedeMover(p,ab)) return {error:"Ese abono ya no está."};
+  if(!m.q) return {error:"Elige a qué préstamo va."};
+  var d=_destinosAbonoSobrante(p).find(function(x){return String(x.p.id)===m.q;});
+  if(!d) return {error:"Ese préstamo ya no puede recibirlo."};
+  var mon=p.mon||"USDT", total=Math.round((parseFloat(ab.monto)||0)*100)/100;
+  var n=parseFloat(m.monto);
+  if(!(n>0)) return {error:"Escribe cuánto mover."};
+  n=Math.round(n*100)/100;
+  if(n>total+0.004) return {error:"Este abono es de "+f2(total)+" "+mon+": no se puede mover más."};
+  if(n>d.debe+0.004) return {error:_nombrePrPaso(d.p)+" solo debe "+f2(d.debe)+" "+mon+". No le paso más de lo que debe."};
+  var pend=function(x,dif){ return Math.round(_pendientePrestamo(Object.assign({},x,{abonos:(x.abonos||[]).concat([{monto:dif}])})).pend*100)/100; };
+  return {p:p, q:d.p, ab:ab, mon:mon, total:total, monto:n, entero:n>=total-0.004,
+    pA:pend(p,0), pD:pend(p,-n), qA:pend(d.p,0), qD:pend(d.p,n),
+    distintoInteres:Math.abs(_fraccionInteresPrestamo(p)-_fraccionInteresPrestamo(d.p))>0.0001};
+}
+function _htmlPreviaMover(){
+  var d=_datosMoverAbono();
+  if(d.error) return "<div style='font-size:12px;color:var(--avi-tx)'>"+_escAud(d.error)+"</div>";
+  var fila=function(x,a,b){
+    return "<div style='display:flex;justify-content:space-between;gap:10px;font-size:12px;padding:3px 0'>"+
+      "<span style='min-width:0;color:var(--tx2)'>"+_escAud(_nombrePrPaso(x))+"</span>"+
+      "<span style='white-space:nowrap'>debe "+f2(a)+" → <b>"+f2(b)+" "+_escAud(d.mon)+"</b></span></div>";
+  };
+  return fila(d.p,d.pA,d.pD)+fila(d.q,d.qA,d.qD)+
+    (d.p.estado==="pagado"&&d.pD>0.001?"<div style='font-size:11.5px;color:var(--avi-tx);margin-top:4px'>"+_escAud(_nombrePrPaso(d.p))+" deja de estar saldado.</div>":"")+
+    (d.distintoInteres?"<div style='font-size:11.5px;color:var(--avi-tx);margin-top:4px'>Estos préstamos llevan distinto interés: cambia la ganancia por intereses.</div>":"")+
+    "<div style='font-size:11px;color:var(--tx4);margin-top:4px'>No se mueve ninguna cuenta ni ningún lote.</div>";
+}
+// Teclear y elegir NO llaman a R(): matarían el campo bajo el dedo (ARREGLO 32).
+function _refrescarMoverAb(){
+  var el=document.getElementById("mvab-previa"); if(el) el.innerHTML=_htmlPreviaMover();
+}
+function _htmlFormMover(p,ab){
+  var m=S._movAb;
+  if(!m||m.p!==String(p.id)||m.ab!==String(ab.id)) return "";
+  var mon=p.mon||"USDT", ds=_destinosAbonoSobrante(p);
+  var est="width:100%;box-sizing:border-box;padding:11px;font-size:16px;border:1.5px solid var(--ln);border-radius:9px;font-family:inherit";
+  return "<div class='mvab' style='background:var(--sup);border:1px solid var(--line);border-radius:10px;padding:12px;margin:4px 0 9px'>"+
+    "<label style='font-size:11.5px;font-weight:700;color:var(--tx2);display:block;margin-bottom:4px'>¿A qué préstamo va?</label>"+
+    "<select id='mvab-q' onchange='S._movAb.q=this.value;_refrescarMoverAb()' style='"+est+"'>"+
+      "<option value=''>— elegir —</option>"+
+      ds.map(function(d){ return "<option value='"+_escAud(String(d.p.id))+"'"+(m.q===String(d.p.id)?" selected":"")+">"+_escAud(_nombrePrPaso(d.p))+" · "+_escAud(d.p.d||"")+" · debe "+f2(d.debe)+" "+_escAud(mon)+"</option>"; }).join("")+
+    "</select>"+
+    "<label style='font-size:11.5px;font-weight:700;color:var(--tx2);display:block;margin:9px 0 4px'>¿Cuánto? (de "+f2(ab.monto)+" "+_escAud(mon)+")</label>"+
+    "<input id='mvab-m' type='text' inputmode='decimal' data-req placeholder='Cuánto mover' value='"+_comaCab(m.monto===null||m.monto===undefined?"":m.monto)+"' onfocus='this.select()' oninput='S._movAb.monto=_num(this);_refrescarMoverAb()' style='"+est+"'>"+
+    "<div id='mvab-previa' style='margin-top:10px'>"+_htmlPreviaMover()+"</div>"+
+    "<div style='display:flex;gap:8px;margin-top:10px'>"+
+      "<button class='bk-btn ghost' onclick='S._movAb=null;R()'>Cancelar</button>"+
+      "<button class='bk-btn pri' style='flex:1;justify-content:center' onclick='if(_numsOk(this))confirmarMoverAbono()'>Mover abono</button>"+
+    "</div></div>";
+}
+function confirmarMoverAbono(){
+  if(!permisoEdicion()) return;
+  var d=_datosMoverAbono();
+  if(d.error){ alert(d.error); return; }
+  var nP=_nombrePrPaso(d.p), nQ=_nombrePrPaso(d.q);
+  if(!confirm("Mover "+f2(d.monto)+" "+d.mon+(d.entero?"":" (de un abono de "+f2(d.total)+")")+" del "+d.ab.fecha+":\n\n"+
+    nP+"\n   debe "+f2(d.pA)+" → "+f2(d.pD)+" "+d.mon+"\n\n"+nQ+"\n   debe "+f2(d.qA)+" → "+f2(d.qD)+" "+d.mon+"\n\n"+
+    (d.distintoInteres?"⚠️ Llevan distinto interés: cambia la ganancia por intereses.\n\n":"")+
+    "No se mueve ninguna cuenta ni ningún lote.\n\n¿Confirmar?")) return;
+  autorizarYHacer(function(){
+    _moverAbono(d);
+    logAudit("MOVER_ABONO_PRESTAMO","Movió "+f2(d.monto)+" "+d.mon+" ("+d.ab.fecha+") de "+(d.p.desc||"")+": "+nP+" → "+nQ);
+    S._movAb=null;
+    saveData();R();
+  });
+}
+function _moverAbono(d){
+  _aplicarPasarAbonos(d.p, d.q, {pasan:[{ab:d.ab, monto:d.monto, entero:d.entero}]});
+  // El que lo pierde: si ya no queda cubierto, vuelve a estar activo.
+  if(d.p.estado==="pagado" && _pendientePrestamo(d.p).pend>0.001){
+    d.p.estado="activo"; d.p.fechaPago=null; d.p.montoCobrado=null;
+  }
 }
 function editarPrecioPrestMerc(id){
   if(!permisoEdicion()) return;
@@ -44428,9 +44578,11 @@ function rPrestamos(){
                 "<span style='font-size:11.5px;color:var(--tx3);margin-left:5px'>(= "+f2(ab.monto)+" "+monP+" del préstamo)</span>"
               :"<span style='font-size:13px;font-weight:700;color:var(--ok)'>"+f2(ab.monto)+" "+monP+"</span>")+
               "<div style='font-size:11.5px;color:var(--tx3);margin-top:1px'>"+ab.fecha+" · "+nCta+(ab.cuotaN?" · Cuota "+ab.cuotaN:"")+"</div>"+
+              _rotMovido(ab)+
             "</div>"+
+            _btnMoverAbono(p,ab)+
             "<button onclick='borrarAbonoPrestamo("+p.id+","+ab.id+")' class='bk-btn icon danger' style='flex-shrink:0'>🗑</button>"+
-          "</div>";
+          "</div>"+_htmlFormMover(p,ab);
         }).join("")+
         "<div style='background:var(--gr6-d);border-radius:100px;height:6px;margin-top:8px;overflow:hidden'>"+
           "<div style='height:100%;background:var(--ok);border-radius:100px;width:"+pct+"%'></div>"+
@@ -44917,6 +45069,7 @@ function rPrestamos(){
            (cta?"<div style='font-size:10.5px;color:var(--tx4);margin-top:1px'>🏦 "+cta+"</div>":"")+
            (x.sinCobro?"<div style='font-size:10.5px;color:var(--avi-tx);margin-top:1px'>🤝 Sin cobro (retiro de socio) · no entró dinero</div>":"")+
            (x.nota?"<div style='font-size:10.5px;color:var(--tx4);margin-top:1px'>"+_escAud(x.nota)+"</div>":"")+
+           (it.mora?"":_rotMovido(x))+
          "</div>"+
          "<div style='text-align:right;white-space:nowrap'>"+
            "<div style='font-size:12.5px;font-weight:700;color:"+(it.mora?"var(--mal)":"var(--posDeep)")+"'>"+
@@ -44926,7 +45079,8 @@ function rPrestamos(){
            (distinta?"<div style='font-size:10.5px;color:var(--tx4);margin-top:1px'>pagó "+
              f2(cash)+" "+_escAud(monPago)+"</div>":"")+
          "</div>"+
-      "</div>";
+         (it.mora?"":_btnMoverAbono(p,x))+
+      "</div>"+(it.mora?"":_htmlFormMover(p,x));
     });
     // El total se parte en dos: lo que bajó la deuda y la mora. Sumarlos en
     // un solo número diría que la deuda bajó más de lo que bajó — es la

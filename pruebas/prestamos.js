@@ -2385,8 +2385,12 @@ ok(F.tasaDeReferencia("BRL").tasa === 5,
 const enDias = (n) => { const d = new Date(Date.now() + n*86400000);
   return String(d.getMonth()+1).padStart(2,"0") + "/" + String(d.getDate()).padStart(2,"0"); };
 const anioHoy = parseInt(F.td().slice(0,4), 10);
-ok(F._isoDeLote({ fecha: enDias(5) }).slice(0,4) === String(anioHoy),
-   "un lote adelantado cinco dias es de este año", F._isoDeLote({ fecha: enDias(5) }));
+// En la última semana de diciembre, "dentro de cinco días" ya es enero del año
+// que viene (la regla del ARREGLO 51): el año sale de esa fecha, no de hoy.
+// Escrito con el año de hoy, esta prueba fallaba sola del 25 al 31 de diciembre.
+const anioEn = (n) => String(new Date(Date.now() + n*86400000).getFullYear());
+ok(F._isoDeLote({ fecha: enDias(5) }).slice(0,4) === anioEn(5),
+   "un lote adelantado cinco dias es del año de esa fecha", F._isoDeLote({ fecha: enDias(5) }));
 // La regla, dicha como invariante para que valga se corra el dia que se corra:
 // ninguna fecha deducida puede quedar a mas de 30 dias por delante de hoy.
 [7, 45, 120, 200, 300].forEach(function(n){
@@ -2395,7 +2399,8 @@ ok(F._isoDeLote({ fecha: enDias(5) }).slice(0,4) === String(anioHoy),
      "un lote a " + n + " dias por delante no se deduce mas alla de 30", iso);
   ok(iso.slice(5) === enDias(n).split("/")[0] + "-" + enDias(n).split("/")[1],
      "  y conserva su dia y su mes", iso + " vs " + enDias(n));
-  ok(iso.slice(0,4) === String(anioHoy) || iso.slice(0,4) === String(anioHoy - 1),
+  ok(iso.slice(0,4) === String(anioHoy) || iso.slice(0,4) === String(anioHoy - 1) ||
+     (n <= 30 && iso.slice(0,4) === anioEn(n)),
      "  y cae en este año o en el anterior, nunca mas lejos", iso);
 });
 ok(F._isoDeLote({ fecha: "09/12", fechaIso: "2024-09-12" }) === "2024-09-12",
@@ -16402,8 +16407,8 @@ console.log("\nARREGLO 268 · Abonos de Por cobrar y cobros de préstamos: solo 
   }
   {
     const log=[];
-    const F=new Function("creditCuentaRep","ajusteCuentaEgreso","quitarLoteDeRemesa",sacarFuncion("_salirCobroPrestamo")+"\nreturn _salirCobroPrestamo;")(
-      (c,m)=>log.push("credit "+c+" "+m),(c,m)=>log.push("ajuste "+c+" "+m),(r)=>log.push("quita "+r));
+    const F=new Function("S","creditCuentaRep","ajusteCuentaEgreso","quitarLoteDeRemesa",["_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo"].map(sacarFuncion).join("\n")+"\nreturn _salirCobroPrestamo;")(
+      {}, (c,m)=>log.push("credit "+c+" "+m),(c,m)=>log.push("ajuste "+c+" "+m),(r)=>log.push("quita "+r));
     F({cuentaId:"bv",monto:600,montoPago:600,entraSaldo:true,loteRef:"pab:5:9"});
     F({cuentaId:"bv",monto:600,montoPago:600});
     ok(log.join("|")==="credit bv -600|quita pab:5:9|ajuste bv -600", "borrar sale por donde entró: nuevo con su lote, viejo con ajusteCuentaEgreso", log.join("|"));
@@ -16489,7 +16494,7 @@ console.log("\nARREGLO 270 · liquidación múltiple: saldo por creditCuentaRep 
     crearLoteRecibido:(mon,monto,usdt,cta,f,ref)=>{ const l={id:lotes.length+1,moneda:mon,bs:monto,usdt:Math.round(usdt*10000)/10000,cuentaDestinoId:cta,origenRemesa:ref}; lotes.push(l); return l; },
     quitarLoteDeRemesa:ref=>{ quitados.push(ref); }};
   const nombres=Object.keys(env);
-  const F=new Function(...nombres, ["creditCuentaRep","_usdtPorUnidadPrest","_loteCobroPrestamo","_salirCobroPrestamo","confirmarLiquidacionMulti"].map(sacarFuncion).join("\n")+
+  const F=new Function(...nombres, ["creditCuentaRep","_usdtPorUnidadPrest","_loteCobroPrestamo","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo","confirmarLiquidacionMulti"].map(sacarFuncion).join("\n")+
     "\nreturn {liq:confirmarLiquidacionMulti, salir:_salirCobroPrestamo};")(...nombres.map(k=>env[k]));
   F.liq();
   const a1=S.prestamos[0].abonos[0], a2=S.prestamos[1].abonos[0];
@@ -16658,6 +16663,69 @@ console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro prést
   ok(/destino\.debe<exceso-0\.004\)\{[\s\S]{0,300}return;/.test(ed), "no le pasa a un préstamo más de lo que debe");
   ok(/if\(plan\)\{ _aplicarPasarAbonos\(p, destino\.p, plan\);/.test(ed) && ed.indexOf("_aplicarPasarAbonos(p")>ed.indexOf("¿Confirmar?"), "solo aplica DESPUÉS de confirmar");
   ok(/cierreGuardadoDeMes\(mk\)/.test(ed) && ed.indexOf("cierreGuardadoDeMes(mk)")<ed.indexOf("_destinosAbonoSobrante"), "un mes cerrado sigue sin tocarse");
+}
+
+// ── ARREGLO 294 · mover un abono a otro préstamo ──
+// Sus números del 26/12, con YELIMAR: Lote 2 (saldado), Lote 3 de Avon y Caja 3.
+console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas ni lotes");
+{
+  const fns=["_destinosAbonoSobrante","_aplicarPasarAbonos","_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo","_nombrePrPaso","_nombrePrResumen",
+    "_abonoSePuedeMover","_datosMoverAbono","_moverAbono","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo","_txtLoteCobroGastado","_loteDeRemesaGastado"];
+  const armar=()=>{
+    const ab=(p,id,f,m)=>({id,fecha:f,monto:m,montoPago:m,cuentaId:"pic",monedaPago:"BRL",cuotaN:1,premio:0,entraSaldo:true,loteRef:"pab:"+p+":"+id});
+    const pr=(id,nota,monto,estado,abonos)=>({id,desc:"YELIMAR  HERNANDEZ",notaDesc:nota,mon:"BRL",monto,capital:monto,ent:0,estado,cuotas:[{n:1,monto}],abonos});
+    const L=(id,p,a,bs,us)=>({id,tipo:"venta",moneda:"BRL",bs,bsRestante:0,usdt:us,neto:us,origenRemesa:"pab:"+p+":"+a});
+    const S={cuentas:[{id:"pic",saldo:181.06}],
+      prestamos:[
+        Object.assign(pr(2,"LOTE 2",456.46,"pagado",[ab(2,20,"2026-12-03",60),ab(2,21,"2026-12-03",23.5),ab(2,22,"2026-12-11",71),ab(2,23,"2026-12-15",72.29),ab(2,24,"2026-12-22",226.53),ab(2,26,"2026-12-22",3.14)]),{fechaPago:"2026-12-22",montoCobrado:456.46}),
+        pr(3,"LOTE 3 AVON",394.1,"activo",[ab(3,30,"2026-12-22",152.81),ab(3,31,"2026-12-23",23.75),ab(3,32,"2026-12-24",61.54),ab(3,33,"2026-12-26",36)]),
+        pr(4,"LOTE 3 DE PRODUCTOS",1772,"activo",[])],
+      inventarioUsdt:[], inventarioUsdt_cerrado:[L(1,2,24,226.53,40.5954),L(2,2,26,3.14,0.5627),L(3,3,30,152.81,27.3825),
+        {id:4,tipo:"venta",bs:18.95,bsRestante:0,_deTraspaso:{lote:1,rem:"pab:2:24"}}]};
+    const quit=[];
+    const env={S, td:()=>"26/12/26", moraPendiente:()=>0, f2:x=>Number(x).toFixed(2), _artDe:()=>null,
+      creditCuentaRep:(c,m)=>{const k=S.cuentas.find(x=>x.id===c);k.saldo=Math.round((k.saldo+m)*100)/100;}, ajusteCuentaEgreso:()=>{throw new Error("no");},
+      quitarLoteDeRemesa:r=>{quit.push(r);S.inventarioUsdt_cerrado=S.inventarioUsdt_cerrado.filter(l=>l.origenRemesa!==r);}};
+    const n=Object.keys(env);
+    const api=new Function(...n, fns.map(sacarFuncion).join("\n")+"\nreturn {datos:_datosMoverAbono,mover:_moverAbono,salir:_salirCobroPrestamo,txt:_txtLoteCobroGastado,puede:_abonoSePuedeMover,pend:_pendientePrestamo};")(...n.map(k=>env[k]));
+    return {S,api,quit,mv:(p,a,q,m)=>{S._movAb={p:String(p),ab:String(a),q:String(q),monto:m};const d=api.datos();if(!d.error)api.mover(d);return d;}};
+  };
+  const T=armar(), S=T.S, [A,B,C]=S.prestamos;
+  const fijo=()=>JSON.stringify([S.cuentas,S.inventarioUsdt,S.inventarioUsdt_cerrado]), antes=fijo();
+  const pd=x=>+T.api.pend(x).pend.toFixed(2);
+  S._movAb={p:"2",ab:"24",q:"4",monto:115.68};
+  const ant=JSON.stringify(S.prestamos), d0=T.api.datos();
+  ok(JSON.stringify(S.prestamos)===ant && d0.pA===0 && d0.pD===115.68 && d0.qA===1772 && d0.qD===1656.32, "la vista previa da antes y después sin tocar nada", [d0.pA,d0.pD,d0.qA,d0.qD]);
+  T.mv(2,24,4,115.68); T.mv(2,26,4,3.14); T.mv(3,30,4,152.81);
+  ok(pd(A)===118.82 && pd(B)===272.81 && pd(C)===1500.37 && +(pd(A)+pd(B)+pd(C)).toFixed(2)===1892, "quedan 118,82 · 272,81 · 1.500,37 y el total sigue en 1.892", [pd(A),pd(B),pd(C)]);
+  ok(fijo()===antes, "ninguna cuenta, ningún lote y el traspaso que salió de uno de ellos cambian");
+  ok(A.estado==="activo" && !A.fechaPago && !A.montoCobrado, "el saldado que pierde un abono vuelve a activo, sin fecha ni monto de saldado");
+  ok(C.abonos.map(x=>x.monto).join()==="115.68,3.14,152.81" && C.abonos.every(x=>x.fecha==="2026-12-22"&&x.cuentaId==="pic"), "la Caja 3 recibe los tres con su fecha y su cuenta", JSON.stringify(C.abonos.map(x=>x.monto)));
+  ok(A.abonos.find(x=>x.id===24).monto===110.85 && C.abonos[1].loteRef==="pab:2:26" && !C.abonos[0].loteRef && C.abonos[0].loteParteDe==="pab:2:24", "el partido deja 110,85, y cada pieza sabe cuál es su lote");
+  // Borrar después: cada parte saca lo suyo y la última se lleva el lote.
+  const l1=()=>S.inventarioUsdt_cerrado.find(l=>l.id===1);
+  ok(/repartido entre dos/.test(T.api.txt(A.abonos.find(x=>x.id===24))), "al borrar un abono partido lo avisa");
+  T.api.salir(A.abonos.find(x=>x.id===24));
+  ok(S.cuentas[0].saldo===70.21 && l1() && l1().bs===115.68 && l1().bsRestante===0 && Math.abs(l1().bs/l1().usdt-226.53/40.5954)<0.001 && !T.quit.length, "borrar los 110,85 no se lleva el lote entero, y la tasa no cambia", JSON.stringify(l1()));
+  T.api.salir(C.abonos[0]);
+  ok(S.cuentas[0].saldo===-45.47 && !l1() && T.quit.join()==="pab:2:24", "borrar la otra parte se lleva lo que quedaba del lote", S.cuentas[0].saldo);
+  T.api.salir(C.abonos[1]);
+  ok(T.quit[1]==="pab:2:26", "uno movido entero sale con su lote, como siempre");
+  const V=armar(); V.S.inventarioUsdt=[Object.assign(V.S.inventarioUsdt_cerrado.shift(),{bsRestante:226.53})];
+  V.mv(2,24,4,115.68); V.api.salir(V.S.prestamos[0].abonos.find(x=>x.id===24));
+  ok(V.S.inventarioUsdt[0].bsRestante===115.68, "si el lote aún no se gastó, baja lo mismo que la cuenta", V.S.inventarioUsdt[0].bsRestante);
+  // Lo que no se puede.
+  const W=armar();
+  ok(/no se puede mover más/.test(W.mv(2,24,4,300).error) && /Escribe cuánto/.test(W.mv(2,24,4,null).error) && /Escribe cuánto/.test(W.mv(2,24,4,0).error) && /Elige/.test(W.mv(2,24,"",10).error), "ni más de lo que vale, ni vacío, ni cero, ni sin destino");
+  ok(/solo debe 120\.00/.test(W.mv(2,24,3,226.53).error) && W.S.prestamos[1].abonos.length===4, "ni más de lo que debe el destino", W.S.prestamos[1].abonos.length);
+  W.S.prestamos.push({id:9,desc:"OTRA",mon:"BRL",monto:500,estado:"activo",abonos:[]},{id:8,desc:"YELIMAR HERNANDEZ",mon:"USDT",monto:500,estado:"activo",abonos:[]});
+  ok(W.mv(2,24,9,10).error && W.mv(2,24,8,10).error, "ni a otra persona, ni a otra moneda");
+  ok(!W.api.puede(A,{monto:5,sinCobro:true}) && !W.api.puede(A,{monto:5,premio:1}) && !W.api.puede({saldadoSinCobro:{}},{monto:5}) && W.api.puede(A,{monto:5,premio:0}), "un pago sin cobro o con premio no se mueve");
+  const cf=sinComentarios(sacarFuncion("confirmarMoverAbono"));
+  ok(cf.indexOf("_moverAbono(d)")>cf.indexOf("¿Confirmar?") && cf.indexOf("permisoEdicion()")<cf.indexOf("confirm(") && /saveData\(\)/.test(cf), "pregunta antes de mover, pide permiso y guarda");
+  ok(!/creditCuentaRep|ajusteCuentaEgreso|crearLoteRecibido|quitarLoteDeRemesa|_sacarLoteDeCobro/.test(cf+sinComentarios(sacarFuncion("_moverAbono"))), "mover no toca ninguna cuenta ni ningún lote");
+  ok((HTML.match(/_btnMoverAbono\(p,(ab|x)\)\)?\+/g)||[]).length===2 && (HTML.match(/_htmlFormMover\(p,(ab|x)\)/g)||[]).length===3, "el botón y su formulario salen en los activos y en los saldados");
+  ok(!/\bR\(\)/.test(sinComentarios(sacarFuncion("_refrescarMoverAb"))), "teclear no repinta la pantalla");
 }
 
 // ── ARREGLO 277 · la caixinha de la ganancia ───────────────────────────────
