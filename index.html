@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261226_v383";
+var APP_VERSION = "20261226_v384";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -40225,6 +40225,39 @@ function _impAsignarCodigo(k, cuentaId){
   _impRecalcular(); R();
 }
 
+// ── ARREGLO 299 · el código manda sobre el nombre del archivo ──
+// Sus palabras del 26/12: registra en RisApp lo que atiende por WhatsApp para
+// subir un solo archivo, pero RisApp no tiene a esos clientes, así que el
+// nombre sale "WHATSAPP" y así se guardaba. El código (260) sí es el suyo:
+// con él se busca el nombre que ELLA le puso.
+// Primero el código tal cual. Si no está, uno solo de cifras se compara sin los
+// ceros de delante (Excel convierte "005" en 5), y solo si da UN cliente.
+// Dos clientes distintos con el mismo código no se adivina: devuelve el motivo.
+function _impClienteDeCodigo(cod){
+  var n=_sinTildes(cod); if(!n) return {cl:null, motivo:""};
+  var pel=function(t){ return /^\d+$/.test(t) ? t.replace(/^0+(?=\d)/,"") : t; };
+  var todos=(S.clientes||[]).filter(function(c){ return c && _sinTildes(c.cod) && _sinTildes(c.n); });
+  var hay=todos.filter(function(c){ return _sinTildes(c.cod)===n; });
+  if(!hay.length) hay=todos.filter(function(c){ return pel(_sinTildes(c.cod))===pel(n); });
+  // Los dados de baja y los de EE.UU. solo valen si no hay otro.
+  [function(c){ return c._activo!==false; }, function(c){ return c.nota!=="EEUU"; }].forEach(function(f){
+    var q=hay.filter(f); if(q.length) hay=q;
+  });
+  if(!hay.length) return {cl:null, motivo:""};
+  if(hay.some(function(c){ return _sinTildes(c.n)!==_sinTildes(hay[0].n); })){
+    return {cl:null, motivo:"el código "+n+" lo tienen varios de tus clientes ("+hay.map(function(c){ return c.n; }).join(", ")+")"};
+  }
+  return {cl:hay[0], motivo:""};
+}
+// "WHATSAPP" no es el nombre de nadie: es por dónde escribió.
+function _impNombreDeRelleno(nom){ return /^(CLIENTE )?(DE )?(WHATS ?APP|WSP|WPP)$/.test(_sinTildes(nom)); }
+// ¿Pueden ser la misma persona? Dos palabras en común, o todas las del más corto.
+function _impNombresCasan(a, b){
+  var pal=function(t){ return _sinTildes(t).split(/[^A-Z0-9Ñ]+/).filter(function(x){ return x.length>1; }); };
+  var x=pal(a), y=pal(b), com=x.filter(function(p){ return y.indexOf(p)>=0; }).length;
+  return com>=Math.min(2, x.length, y.length);
+}
+
 // ── Leer y comprobar cada fila ──
 function _impLeerFila(o, i){
   o=o||{};
@@ -40238,7 +40271,22 @@ function _impLeerFila(o, i){
   r.cliId=String(o.cliente_id==null?"":o.cliente_id).trim();
   if(!r.cliId) e.push("falta cliente_id");
   r.cliNom=_impNorm(o.cliente_nombre);
-  if(!r.cliNom) e.push("falta cliente_nombre");
+  // ARREGLO 299: si el código es de un cliente suyo, entra con el nombre y el
+  // código que ella guardó. Sin él, un nombre de verdad se queda como viene (los
+  // RC- de RisApp), pero "WHATSAPP" no se importa: no diría de quién es.
+  r.cliArch=r.cliNom; r.cliReg=false;
+  var rc=_impClienteDeCodigo(r.cliId), relleno=!r.cliNom||_impNombreDeRelleno(r.cliNom);
+  if(rc.cl){
+    r.cliReg=true; r.cliId=String(rc.cl.cod).trim(); r.cliNom=_impNorm(rc.cl.n);
+    // Un nombre de verdad que no se parece: puede ser el código mal tecleado.
+    // Se dice y nace desmarcada; decide ella.
+    if(!relleno && !_impNombresCasan(r.cliArch, r.cliNom)){
+      r.cliOtro=true; a.push("el archivo dice "+r.cliArch+" y el "+r.cliId+" es "+r.cliNom+" en tus clientes: revisa el código");
+    }
+  }
+  else if(rc.motivo) e.push(_escAud(rc.motivo));
+  else if(relleno && r.cliId) e.push("el código "+_escAud(r.cliId)+" no está en tus clientes: regístralo y vuelve a abrir el archivo");
+  else if(!r.cliNom) e.push("falta cliente_nombre");
   r.orig=_impNorm(o.orig); r.dest=_impNorm(o.dest);
   r.rt=_IMP_RUTAS[r.orig+">"+r.dest]||"";
   // ARREGLO 232: el CSV dice la ruta Y las monedas. Si no coinciden, una de las
@@ -40357,7 +40405,7 @@ function _impRecalcular(){
     // 4, y la pregunta de antes de importar ni lo mencionaba. El código de
     // RisApp es único: dos remesas con el mismo son la misma.
     r.importable=!r.errores.length && !r.ya && !!r.cuentaIn && !!r.cuentaOut;
-    r.limpia=r.importable && !r.ya && !r.parecida && !r.cerrado && !r.futura && !r.tasaRara;
+    r.limpia=r.importable && !r.ya && !r.parecida && !r.cerrado && !r.futura && !r.tasaRara && !r.cliOtro;
     // Lo que marcó ella manda; lo demás lo propone la app y se recalcula. Así una
     // fila que se completa después (su banco, su comisión) se marca sola.
     imp.sel[r.i] = !r.importable ? false : (imp.selUser[r.i]!==undefined ? imp.selUser[r.i] : r.limpia);
@@ -40684,6 +40732,7 @@ function rImportarRemesas(){
       "<input type='checkbox' id='imp-chk-"+r.i+"' "+(imp.sel[r.i]?"checked ":"")+(r.importable?"":"disabled ")+"onchange='_impMarcar("+r.i+",this.checked)' style='width:18px;height:18px;margin-top:2px;flex:none'>"+
       "<div style='flex:1;min-width:0;font-size:12.5px;line-height:1.5'>"+
         "<div><b style='color:var(--tit)'>"+_escAud(r.cliNom||"(sin nombre)")+"</b> <span style='color:var(--tx3)'>· "+(r.iso?ds(r.iso):"?")+" "+(r.hora?r.hora.slice(0,5):"")+" · "+_escAud(r.idExt||"sin id")+"</span></div>"+
+        (r.cliReg && r.cliArch!==r.cliNom?"<div style='color:var(--ok)'>👤 "+_escAud(r.cliId)+" → "+_escAud(r.cliNom)+" <span style='color:var(--tx3)'>(el archivo decía "+_escAud(r.cliArch||"nada")+")</span></div>":"")+
         "<div>"+flag+" "+(r.am>0?f2(r.am):"?")+" "+_escAud(r.orig)+op+(r.tasa>0?f2(r.tasa):"?")+" = <b>"+(r.cant>0?f2(r.cant):(r.cantArch>0?f2(r.cantArch):"?"))+"</b> "+_escAud(r.dest)+"</div>"+
         "<div style='color:var(--tx3)'>"+(nomIn?_escAud(nomIn):"<i>"+_escAud(r.bancoIn||"?")+"</i>")+" → "+(nomOut?_escAud(nomOut):"<i>"+_escAud(r.bancoOut||"?")+"</i>")+(r.por?" · "+_escAud(r.por):"")+"</div>"+
         (r.liq||r.forma?"<div style='color:var(--tx3)'>"+(r.liq?"Liquidación: "+_escAud(r.liq):"Forma de pago: "+_escAud(r.forma))+"</div>":"")+
