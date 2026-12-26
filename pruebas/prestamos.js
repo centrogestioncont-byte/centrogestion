@@ -16407,7 +16407,7 @@ console.log("\nARREGLO 268 · Abonos de Por cobrar y cobros de préstamos: solo 
   }
   {
     const log=[];
-    const F=new Function("S","creditCuentaRep","ajusteCuentaEgreso","quitarLoteDeRemesa",["_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo"].map(sacarFuncion).join("\n")+"\nreturn _salirCobroPrestamo;")(
+    const F=new Function("S","creditCuentaRep","ajusteCuentaEgreso","quitarLoteDeRemesa",["_fuentesAbono","_tomarFuentes","_ponerPartes","_abonosParaJuntar","_datosJuntarAbono","_juntarAbono","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo"].map(sacarFuncion).join("\n")+"\nreturn _salirCobroPrestamo;")(
       {}, (c,m)=>log.push("credit "+c+" "+m),(c,m)=>log.push("ajuste "+c+" "+m),(r)=>log.push("quita "+r));
     F({cuentaId:"bv",monto:600,montoPago:600,entraSaldo:true,loteRef:"pab:5:9"});
     F({cuentaId:"bv",monto:600,montoPago:600});
@@ -16494,7 +16494,7 @@ console.log("\nARREGLO 270 · liquidación múltiple: saldo por creditCuentaRep 
     crearLoteRecibido:(mon,monto,usdt,cta,f,ref)=>{ const l={id:lotes.length+1,moneda:mon,bs:monto,usdt:Math.round(usdt*10000)/10000,cuentaDestinoId:cta,origenRemesa:ref}; lotes.push(l); return l; },
     quitarLoteDeRemesa:ref=>{ quitados.push(ref); }};
   const nombres=Object.keys(env);
-  const F=new Function(...nombres, ["creditCuentaRep","_usdtPorUnidadPrest","_loteCobroPrestamo","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo","confirmarLiquidacionMulti"].map(sacarFuncion).join("\n")+
+  const F=new Function(...nombres, ["creditCuentaRep","_usdtPorUnidadPrest","_loteCobroPrestamo","_fuentesAbono","_tomarFuentes","_ponerPartes","_abonosParaJuntar","_datosJuntarAbono","_juntarAbono","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo","confirmarLiquidacionMulti"].map(sacarFuncion).join("\n")+
     "\nreturn {liq:confirmarLiquidacionMulti, salir:_salirCobroPrestamo};")(...nombres.map(k=>env[k]));
   F.liq();
   const a1=S.prestamos[0].abonos[0], a2=S.prestamos[1].abonos[0];
@@ -16521,7 +16521,7 @@ console.log("\nARREGLO 271 · el precio de una mercancía prestada se corrige de
       ajusteCuentaEgreso:()=>{ throw new Error("no debía mover cuentas"); }, creditCuentaRep:()=>{ throw new Error("no debía mover cuentas"); }}, extra||{});
     const n=Object.keys(env);
     // ARREGLO 275: con sus ayudantes, que deciden a dónde va lo que sobra.
-    const ayud=["_destinosAbonoSobrante","_ordenAbonos","_planPasarAbonos","_aplicarPasarAbonos","_nombrePrPaso","_nombrePrResumen",
+    const ayud=["_destinosAbonoSobrante","_ordenAbonos","_planPasarAbonos","_aplicarPasarAbonos","_fuentesAbono","_tomarFuentes","_ponerPartes","_nombrePrPaso","_nombrePrResumen",
       "_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo","_isoDeDDMMAA","_ddmm"].map(sacarFuncion).join("\n");
     new Function(...n, ayud+"\n"+sacarFuncion("editarPrecioPrestMerc")+"\neditarPrecioPrestMerc("+prest.id+");")(...n.map(x=>env[x]));
     return {p:S.prestamos[0], a:S.articulos[0], avisos};
@@ -16628,7 +16628,7 @@ console.log("\nARREGLO 274 · el resumen de lo que debe un cliente, en la moneda
 // ── ARREGLO 275 · bajar el precio de una mercancía ya abonada ──
 console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro préstamo, sin mover dinero");
 {
-  const fns=["_destinosAbonoSobrante","_ordenAbonos","_planPasarAbonos","_aplicarPasarAbonos","_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo"];
+  const fns=["_destinosAbonoSobrante","_ordenAbonos","_planPasarAbonos","_aplicarPasarAbonos","_fuentesAbono","_tomarFuentes","_ponerPartes","_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo"];
   const src=fns.map(sacarFuncion).join("\n");
   const ab=(id,f,m)=>({id,fecha:f,monto:m,montoPago:m,cuentaId:"c1",monedaPago:"BRL",cuotaN:1,entraSaldo:true,loteRef:"pab:1:"+id});
   const S={prestamos:[
@@ -16670,7 +16670,7 @@ console.log("\nARREGLO 275 · lo que sobra al bajar el precio pasa a otro prést
 console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas ni lotes");
 {
   const fns=["_destinosAbonoSobrante","_aplicarPasarAbonos","_prActivosDeClave","_pendientePrestamo","_fraccionInteresPrestamo","_nombrePrPaso","_nombrePrResumen",
-    "_abonoSePuedeMover","_datosMoverAbono","_moverAbono","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo","_txtLoteCobroGastado","_loteDeRemesaGastado"];
+    "_abonoSePuedeMover","_datosMoverAbono","_moverAbono","_fuentesAbono","_tomarFuentes","_ponerPartes","_abonosParaJuntar","_datosJuntarAbono","_juntarAbono","_loteDeCobroPartido","_sacarLoteDeCobro","_salirCobroPrestamo","_txtLoteCobroGastado","_loteDeRemesaGastado"];
   const armar=()=>{
     const ab=(p,id,f,m)=>({id,fecha:f,monto:m,montoPago:m,cuentaId:"pic",monedaPago:"BRL",cuotaN:1,premio:0,entraSaldo:true,loteRef:"pab:"+p+":"+id});
     const pr=(id,nota,monto,estado,abonos)=>({id,desc:"YELIMAR  HERNANDEZ",notaDesc:nota,mon:"BRL",monto,capital:monto,ent:0,estado,cuotas:[{n:1,monto}],abonos});
@@ -16687,7 +16687,7 @@ console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas
       creditCuentaRep:(c,m)=>{const k=S.cuentas.find(x=>x.id===c);k.saldo=Math.round((k.saldo+m)*100)/100;}, ajusteCuentaEgreso:()=>{throw new Error("no");},
       quitarLoteDeRemesa:r=>{quit.push(r);S.inventarioUsdt_cerrado=S.inventarioUsdt_cerrado.filter(l=>l.origenRemesa!==r);}};
     const n=Object.keys(env);
-    const api=new Function(...n, fns.map(sacarFuncion).join("\n")+"\nreturn {datos:_datosMoverAbono,mover:_moverAbono,salir:_salirCobroPrestamo,txt:_txtLoteCobroGastado,puede:_abonoSePuedeMover,pend:_pendientePrestamo};")(...n.map(k=>env[k]));
+    const api=new Function(...n, fns.map(sacarFuncion).join("\n")+"\nreturn {datos:_datosMoverAbono,juntar:_juntarAbono,mover:_moverAbono,salir:_salirCobroPrestamo,txt:_txtLoteCobroGastado,puede:_abonoSePuedeMover,pend:_pendientePrestamo};")(...n.map(k=>env[k]));
     return {S,api,quit,mv:(p,a,q,m)=>{S._movAb={p:String(p),ab:String(a),q:String(q),monto:m};const d=api.datos();if(!d.error)api.mover(d);return d;}};
   };
   const T=armar(), S=T.S, [A,B,C]=S.prestamos;
@@ -16711,6 +16711,27 @@ console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas
   ok(S.cuentas[0].saldo===-45.47 && !l1() && T.quit.join()==="pab:2:24", "borrar la otra parte se lleva lo que quedaba del lote", S.cuentas[0].saldo);
   T.api.salir(C.abonos[1]);
   ok(T.quit[1]==="pab:2:26", "uno movido entero sale con su lote, como siempre");
+  // ── ARREGLO 296 · juntar dos abonos del mismo préstamo ──
+  {
+    const J=armar(), JS=J.S, C4=JS.prestamos[2], lt=r=>JS.inventarioUsdt_cerrado.find(l=>l.origenRemesa===r);
+    J.mv(2,24,4,115.68); J.mv(2,26,4,3.14); J.mv(3,30,4,152.81);
+    const fijoJ=()=>JSON.stringify([JS.cuentas,JS.inventarioUsdt_cerrado]), a0=fijoJ(), pp=()=>+J.api.pend(C4).pend.toFixed(2);
+    const jn=(a,q,m)=>{JS._movAb={p:"4",ab:String(a),q:"ab:"+q,monto:m};const d=J.api.datos();if(!d.error)J.api.juntar(d);return d;};
+    ok(jn(30,26,200).error && fijoJ()===a0 && C4.abonos.length===3, "no se pasa más de lo que tiene el abono");
+    jn(30,26,15.81);
+    ok(C4.abonos.map(x=>x.monto).join()==="115.68,18.95,137" && pp()===1500.37 && fijoJ()===a0, "ARREGLO 296: quedan 115,68 · 18,95 · 137, debe lo mismo, cuenta y lotes iguales", JSON.stringify(C4.abonos.map(x=>x.monto)));
+    // Mover una parte del juntado y devolverla no pierde de qué lote es.
+    J.mv(4,26,3,16); const vu=JS.prestamos[1].abonos.find(x=>x.partidoDe===26);
+    ok(vu.montoPago===16 && JSON.stringify([vu.loteParteDe,(vu.lotePartes||[]).map(x=>x.pago)])==='["pab:2:26",[15.81]]', "partir un juntado reparte también sus lotes", JSON.stringify(vu));
+    J.mv(3,vu.id,4,16); jn(vu.id,26,16);
+    ok(C4.abonos.find(x=>x.id===26).monto===18.95 && C4.abonos.length===3, "y vuelve a quedar en 18,95");
+    J.api.salir(C4.abonos.find(x=>x.id===26));
+    ok(JS.cuentas[0].saldo===162.11 && !lt("pab:2:26") && lt("pab:3:30").bs===137, "borrar el de 18,95 saca 3,14 de un lote y 15,81 del otro", JSON.stringify([JS.cuentas[0].saldo,lt("pab:2:26"),lt("pab:3:30")]));
+    J.api.salir(C4.abonos.find(x=>x.id===30));
+    ok(JS.cuentas[0].saldo===25.11 && !lt("pab:3:30"), "y borrar el de 137 se lleva lo que quedaba");
+    const o=armar(); o.S.prestamos[1].abonos[1].cuentaId="otra"; o.S._movAb={p:"3",ab:"30",q:"ab:31",monto:1};
+    ok(!!o.api.datos().error, "no junta abonos de otro día ni de otra cuenta");
+  }
   const V=armar(); V.S.inventarioUsdt=[Object.assign(V.S.inventarioUsdt_cerrado.shift(),{bsRestante:226.53})];
   V.mv(2,24,4,115.68); V.api.salir(V.S.prestamos[0].abonos.find(x=>x.id===24));
   ok(V.S.inventarioUsdt[0].bsRestante===115.68, "si el lote aún no se gastó, baja lo mismo que la cuenta", V.S.inventarioUsdt[0].bsRestante);

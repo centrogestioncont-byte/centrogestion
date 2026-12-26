@@ -7930,3 +7930,16 @@ Puso "CAJA 3" a la que era la cuarta y no había dónde corregirlo. **🏷️ Ca
 nombre** sale detrás de ⋯, vendida o en mano (`editarNombreArt`). Cambia solo el
 nombre: ni cuentas, ni lotes, ni ganancia. Los egresos ya registrados conservan
 el nombre que tenían.
+
+---
+
+## Juntar abonos del mismo préstamo (ARREGLO 296)
+
+Movidos los abonos del 294, la Caja 4 enseñaba 152,81 y 3,14 donde ella recibió
+137 (PIX) y 18,95: *"así como es me confundo"*. En **↪ Mover** se puede elegir
+también otro abono del mismo préstamo (mismo día, cuenta, moneda y cuota) y
+pasarle una parte. Lo que debe, las cuentas y los lotes no cambian.
+
+- **Un abono puede llevar dinero de varios lotes**: el suyo (`loteRef` o
+  `loteParteDe`) y `lotePartes` (`{ref,pago,de}`). Cuánto es de cada uno lo dice
+  `_fuentesAbono()` y nadie más; borrar y partir pasan por ahí.
