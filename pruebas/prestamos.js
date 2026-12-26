@@ -16754,7 +16754,7 @@ console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas
 // de mentira: lo que se prueba es la cuenta, no el dibujado.
 {
   console.log("\n— ARREGLO 277 · caixinha de la ganancia —");
-  const src=["getCompromisosParaMes","getCmpPago","_cmpEmpPendientes","_cuentaCaixinha","_usdtTraspasoCaixa","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n");
+  const src=["getCompromisosParaMes","getCmpPago","_cmpEmpPendientes","_cuentaCaixinha","_usdtTraspasoCaixa","_costoArticulo","_mesDeMercancia","getMesAnio","_cobradoVentaPorMes","_fiadoDelMes","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n")+"\n"+HTML.match(/var _FIADO_DESDE = "[^"]+";/)[0];
   const ctx={S:null, cm:null, rate:5};
   const api=new Function("ctx",
     "var S; var calcMesCompleto=function(){return ctx.cm;};"+
@@ -16802,6 +16802,45 @@ console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas
   ok(api.mes().gan===50, "293: si sacó más que su sueldo, se resta lo que sacó (100), no los dos", api.mes());
   ok(/_cmpEmpPendientes\(mesKey\)/.test(sinComentarios(sacarFuncion("rEgresos"))), "293: Egresos y la caixinha leen los mismos compromisos pendientes");
   S.compromisos=[];
+  // ── ARREGLO 297 · de una venta fiada solo se aparta lo cobrado ──
+  {
+    const ab=(m,f,x)=>Object.assign({monto:m,fecha:f},x||{});
+    const art=(id,iso,usdt,costo,v)=>({id:id,estado:"vendido",costoUsdt:costo,venta:Object.assign({fechaIso:iso,montoUsdt:usdt,cobro:"prestamo",prestamoId:"p"+id},v||{})});
+    const cjS=JSON.stringify([S.cuentas,S.traspasos]);
+    ctx.cm={utilidadEmpresa:481.59,egEmpPend:35.72,sueldo:96.32,egPerAdelanto:265.10};
+    S.artGastos=[{artId:4,montoUsdt:3.493},{artId:4,montoUsdt:32.3311}];
+    S.articulos=[art(4,"2026-12-26",311.93,116.4522)];
+    S.prestamos=[{id:"p4",monto:1772,ent:0,estado:"activo",abonos:[ab(115.68,"2026-12-22"),ab(18.95,"2026-12-22"),ab(137,"2026-12-22")]}];
+    let f=api.mes();
+    ok(f.fiado===135.18 && f.gan===45.59 && f.util===481.59, "297: su Caja 4: de 159,65 faltan 135,18 por cobrar; quedan 45,59 y la utilidad no cambia", f);
+    S.prestamos[0].abonos.push(ab(1000,"2027-01-10"));
+    ok(api.mes().fiado===135.18, "297: lo que pague en enero no entra en diciembre");
+    f=api.mes("2027-01");
+    ok(f.fiado===0 && f.cobradoAntes===90.1 && f.gan===Math.round((481.59+90.1-35.72-265.10)*100)/100, "297: entra en enero, su parte (1.000 de 1.772)", f);
+    S.prestamos[0].abonos.push(ab(500.37,"2027-02-10")); S.prestamos[0].estado="pagado"; S.prestamos[0].fechaPago="2027-02-10";
+    const partes=[159.65-135.18,api.mes("2027-01").cobradoAntes,api.mes("2027-02").cobradoAntes];
+    ok(Math.abs(partes.reduce((a,b)=>a+b,0)-159.65)<0.02, "297: cobrada entera, los meses suman la ganancia una sola vez", partes);
+    S.prestamos[0]={id:"p4",monto:1772,estado:"pagado",saldadoSinCobro:{},abonos:[ab(1772,"2026-12-28",{sinCobro:true})]};
+    ok(api.mes().fiado===159.65, "297: un pago sin cobro de socio no es dinero que entró");
+    // Por cobrar, cerrado con ✓ Cobrado sin abonos
+    S.articulos=[art(5,"2026-12-05",30,20,{cobro:"fiado",cobrarId:"c5"})]; S.artGastos=[];
+    S.cuentasCobrar=[{id:"c5",monto:150,estado:"pendiente",abonos:[]}];
+    ok(api.mes().fiado===10, "297: fiada en Por cobrar y sin pagar: nada de su ganancia");
+    S.cuentasCobrar[0].estado="cobrado"; S.cuentasCobrar[0].fechaCobro="2026-12-20";
+    ok(api.mes().fiado===0, "297: con ✓ Cobrado cuenta entera");
+    S.cuentasCobrar[0].fechaCobro="05/01/27";
+    ok(api.mes().fiado===10 && api.mes("2027-01").cobradoAntes===10, "297: y en el mes en que se cobró, venga la fecha como venga");
+    // Contado, con pérdida y de antes del 01/12
+    S.articulos=[art(6,"2026-12-05",30,20,{cobro:"contado"}),art(7,"2026-12-05",18,20),art(8,"2026-11-10",240,210)];
+    S.prestamos=[{id:"p8",monto:1250,estado:"activo",abonos:[ab(600,"2026-12-15")]}];
+    f=api.mes();
+    ok(f.fiado===0 && f.cobradoAntes===0, "297: de contado, con pérdida y las de noviembre no cambian nada", f);
+    ok(cjS===JSON.stringify([S.cuentas,S.traspasos]), "297: mirar no mueve cuentas ni traspasos");
+    const tj=sinComentarios(sacarFuncion("_htmlCaixinha"));
+    ok(/d\.fiado>0\.005/.test(tj) && /d\.cobradoAntes>0\.005/.test(tj), "297: la tarjeta escribe las dos piezas, para poder sumarla");
+    ok(!/_fiadoDelMes/.test(sinComentarios(sacarFuncion("calcMesCompleto"))), "297: la utilidad del mes no lo mira");
+    S.articulos=[]; S.artGastos=[]; S.prestamos=[]; S.cuentasCobrar=[];
+  }
   // un mes en pérdida: el sueldo negativo no suma
   ctx.cm={utilidadEmpresa:-50,egEmpPend:0,sueldo:-15};
   d=api.mes();
