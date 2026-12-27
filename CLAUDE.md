@@ -7967,3 +7967,19 @@ La Caja 4 vencía el 07/01 y el 03/02 y la app decía 07/12 y 07/01: las fechas
 solo se escribían al registrar la compra. **✏️** en cada parcela sin pagar
 (`editarFechaParcelaArt`) cambia `isoFecha` y `fecha`, y nada más. Una fecha que
 no existe (31/02) no se guarda.
+
+---
+
+## Al importar, el código manda sobre el nombre (ARREGLO 299)
+
+El 26/12: lo de WhatsApp lo registra en RisApp para subir un solo archivo, pero
+RisApp no tiene a esos clientes y el nombre venía "WHATSAPP". El código (260) sí
+es el suyo, así que el nombre sale de `S.clientes` (`_impClienteDeCodigo`).
+
+- **Código suyo** → su nombre y su código, y la fila dice qué traía el archivo.
+  Con el nombre bueno, además, avisa si ya la registró a mano.
+- **Código que no está + "WHATSAPP"** → no se importa. Con un nombre de verdad
+  (los `RC-` de RisApp) entra como viene.
+- **Nombre de verdad que no se parece al suyo** → avisa y nace desmarcada: puede
+  ser el código mal tecleado. Un código de dos clientes distintos no se adivina.
+- **No repara lo ya importado**: eso se corrige con ✏️ en Operaciones.
