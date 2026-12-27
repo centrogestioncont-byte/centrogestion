@@ -17151,5 +17151,32 @@ console.log("\nARREGLO 298 · la fecha de vencimiento de una parcela");
   ok(!correr("07/01/27",false).g && !correr("07/01/27",true,true).g, "sin permiso o ya pagada, tampoco");
 }
 
+// ── ARREGLO 299 · el código del cliente manda sobre el nombre del archivo ──
+console.log("\nARREGLO 299 · importar: 260 entra con su nombre, no como WHATSAPP");
+{
+  const S={clientes:[{cod:"260",n:"Maria Perez"},{cod:"005",n:"CARLOS ALFREDO RODRIGUEZ"},{cod:"RC-000009",n:"JOSÉ GUAICARA"},
+    {cod:"300",n:"ANA UNO"},{cod:"300",n:"ANA DOS"},{cod:"301",n:"VIEJO",_activo:false},{cod:"301",n:"NUEVO"},
+    {cod:"302",n:"DE USA",nota:"EEUU"},{cod:"302",n:"DE BRASIL"}]};
+  const leer=new Function("S","_escAud","_horaLote","_leerNumero","f2",
+    'var _IMP_RUTAS={"BRL>VES":"a","VES>BRL":"b"};function r4(n){return Math.round(n*1e4)/1e4;}'+
+    ["_sinTildes","_impNorm","_impFechaIso","_impNum","_impCantDe","_impTolerancia","_impClienteDeCodigo","_impNombreDeRelleno","_impNombresCasan","_impLeerFila"].map(sacarFuncion).join("\n")+
+    ";return _impLeerFila;")(S,t=>String(t).replace(/</g,"&lt;"),h=>h,Number,n=>Number(n).toFixed(2));
+  const f=(cod,nom)=>{ const antes=JSON.stringify(S), r=leer({id_remesa:"R-1",fecha:"26/12/2026",hora:"19:40",cliente_id:cod,cliente_nombre:nom,orig:"VES",dest:"BRL",
+    tasa:205,monto_pagado:6150,monto_liquidado:30,banco_recibido:"x",banco_pago:"y",procesado_por:"z"},0); ok(JSON.stringify(S)===antes,"leer "+cod+" no toca los clientes"); return r; };
+  let r=f("260","WHATSAPP");
+  ok(r.cliNom==="MARIA PEREZ" && r.cliId==="260" && r.cliReg && !r.errores.length && !r.avisos.length, "su R-0003-06: 260 WHATSAPP entra como MARIA PEREZ", JSON.stringify(r));
+  ok(f("260","").cliNom==="MARIA PEREZ" && !f("260","").errores.length, "con el nombre vacío también");
+  r=f("5","WhatsApp"); ok(r.cliNom==="CARLOS ALFREDO RODRIGUEZ" && r.cliId==="005", "005 convertido en 5 por Excel se reconoce y vuelve a ser 005");
+  r=f("999","WHATSAPP"); ok(r.errores.length===1 && /999 no está en tus clientes/.test(r.errores[0]), "un código que no existe con WHATSAPP no se importa, y lo dice", r.errores.join());
+  r=f("RC-000036","ORIANNYS MARTINEZ"); ok(!r.errores.length && r.cliNom==="ORIANNYS MARTINEZ" && !r.cliReg, "un cliente de RisApp que ella no tiene entra como siempre");
+  r=f("RC-000009","JOSE LUIS GUAICARA VELÁSQUEZ"); ok(r.cliNom==="JOSÉ GUAICARA" && !r.cliOtro, "si lo tiene, manda su nombre y no avisa por tildes ni segundos nombres");
+  r=f("260","PEDRO GOMEZ"); ok(r.cliOtro && r.avisos.some(x=>/revisa el código/.test(x)), "un nombre que no se parece avisa: puede ser el código mal escrito");
+  ok(f("300","WHATSAPP").errores.some(x=>/varios de tus clientes/.test(x)), "un código de dos clientes distintos no se adivina");
+  ok(f("301","WHATSAPP").cliNom==="NUEVO" && f("302","WHATSAPP").cliNom==="DE BRASIL", "el dado de baja y el de EE.UU. solo valen si no hay otro");
+  ok(f("26","WHATSAPP").errores.length===1, "26 no es 260: no se busca por parecido");
+  ok(!/<b/.test(f("<b>","WHATSAPP").errores.join()), "el código del archivo se escapa");
+  ok(/!r\.tasaRara && !r\.cliOtro;/.test(sacarFuncion("_impRecalcular")), "y la del nombre distinto nace desmarcada");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
