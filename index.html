@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261226_v384";
+var APP_VERSION = "20261228_v385";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -11937,6 +11937,22 @@ function saveEditRow(){
   var idx=arr.findIndex(function(x){return x.n===n;});
   if(idx===-1){S.editRow=null;R();return;}
   var row=arr[idx];
+  // ARREGLO 300: la cuenta de pago se decide y se confirma ANTES de cambiar
+  // nada. Con un monto cambiado a la vez no se hace: el plan mide lo que salió
+  // con el monto de antes, y mezclar las dos cosas daría una cuenta a medias.
+  var _elCta=document.getElementById("edit-ctadest"), _planCta=null;
+  if(_elCta && _elCta.value && _elCta.value!==row.cuentaDest){
+    var _numCambia=["am","tdia","tc","tv"].some(function(f){
+      var el=document.getElementById("edit-"+f); if(!el) return false;
+      var v=_leerNumero(el); return v && Math.abs(v-(parseFloat(row[f])||0))>1e-9;
+    });
+    if(_numCambia){ alert("Cambia primero la cuenta y guarda. Después corriges los montos.\n\nNo se guardó nada."); return; }
+    var _motC=_motivoNoCambiaCtaSalida(row, type);
+    if(_motC){ alert("La cuenta no se cambia: "+_motC+".\n\nNo se guardó nada."); return; }
+    _planCta=_planCtaSalida(row, _elCta.value);
+    if(!_planCta.ok){ alert("La cuenta no se cambia: "+_planCta.motivo+".\n\nNo se guardó nada."); return; }
+    if(!confirm(_textoPlanCtaSalida(row, _planCta))) return;
+  }
   // ARREGLO 292: la fecha se mira ANTES de cambiar nada. Si no vale, la fila
   // sigue abierta y no se guarda la mitad de lo editado.
   var _elF=document.getElementById("edit-fecha");
@@ -11964,6 +11980,7 @@ function saveEditRow(){
     var _cvG=parseFloat(row.comisionBancoVes)||0;
     if(_cvG>0 && tv>0) row.pr=r4(row.pr-_cvG/tv);
   }
+  if(_planCta) _aplicarCtaSalida(row, _planCta);   // ARREGLO 300
   // La comisión: la forma de pago elegida en la fila, o la que tenía si cambió
   // el monto (el 0,30 % se mide sobre lo entregado). Pasa por la misma función
   // que el recálculo: mueve cuenta, lote y ganancia por la diferencia.
@@ -26637,6 +26654,144 @@ function _ajustarComisionRemesa(r, tipo, fallidos, motivo){
   return {ok:true, delta:delta, antes:vieja, despues:nueva};
 }
 
+// ── ARREGLO 300 · cambiar la cuenta de donde SALIERON los Bs ──────────────
+// Sus palabras del 28/12: "le coloqué que salió los bolívares de la cuenta que
+// no es… necesito poder editar este banco, pero que también alteren las cuentas
+// y el saldo FIFO… para evitarme borrar toda la remesa y registrarla otra vez".
+//
+// Hasta aquí el ✏️ cambiaba fecha, cliente y montos, pero no la cuenta: la
+// única salida era borrar y volver a registrar, que mueve saldos y lotes dos
+// veces y le cambia el número a la remesa. Cambiar la cuenta son CUATRO cosas
+// y van juntas o no va ninguna:
+//
+//   1 · la cuenta vieja recupera lo que salió (lo entregado + la comisión)
+//   2 · sus lotes recuperan lo que esta remesa les gastó — por el ESPEJO
+//       (_lotesConsumidos), que es lo que de verdad se gastó (ARREGLO 127)
+//   3 · la cuenta nueva baja y sus lotes se consumen, del más viejo al nuevo,
+//       igual que al registrar
+//   4 · la ganancia se mueve por la DIFERENCIA de tasa entre los lotes de una
+//       cuenta y los de la otra, y por la comisión si un banco cobra y el otro no
+//
+// Todo queda en _mov y en _lotesConsumidos, que es de donde el borrado saca lo
+// que devuelve: borrar la remesa después devuelve a la cuenta NUEVA, no a la vieja.
+//
+// El plan se calcula ANTES de tocar nada (_planCtaSalida) y lo que se aplica es
+// ese mismo plan: lo que ella aprueba en la pregunta es lo que se guarda. Los
+// lotes de la cuenta nueva no los toca la devolución a la vieja, así que la
+// tasa que se le enseña es la misma con la que se consume.
+//
+// Lo que queda FUERA, y se dice: remesas que no entregan bolívares, las pagadas
+// desde varias cuentas (ARREGLO 97, cada una con su comisión), las de antes de
+// que la app guardara sus movimientos (sin _mov no se sabe qué devolver) y los
+// meses cerrados. En calce (ARREGLO 106) se mueven cuenta y lotes pero la
+// ganancia sale de la permuta, no de los lotes, así que no se toca.
+function _r2c(x){ return Math.round((parseFloat(x)||0)*100)/100; }
+function _motivoNoCambiaCtaSalida(r, type){
+  if(!r) return "no se encontró la remesa";
+  if(type!=="brl" || (r.dest||"")!=="VES") return "solo para remesas que entregan bolívares";
+  if(r.comisionBancoTipo==="varias" || (r.entregas && r.entregas.length>1)) return "se pagó desde varias cuentas";
+  var vieja=r.cuentaDest||"";
+  if(!vieja) return "la remesa no tiene cuenta de pago";
+  if(!(r._mov && r._mov.some(function(m){ return m.cuentaId===vieja; })))
+    return "es de antes de que la app guardara sus movimientos";
+  if(_binMesCerrado(_isoDeOp(r.d))) return "ese mes ya está cerrado";
+  return "";
+}
+function _cuentasSalidaVES(actual){
+  return (S.cuentas||[]).filter(function(c){
+    return c.moneda==="VES" && (c.id===actual || (c.activa!==false && !c.esPersonal));
+  });
+}
+function _htmlEditCtaSalida(r, type, nombreActual){
+  if(_motivoNoCambiaCtaSalida(r, type)) return nombreActual;
+  var ops=_cuentasSalidaVES(r.cuentaDest).map(function(c){
+    return "<option value='"+_escAud(c.id)+"'"+(c.id===r.cuentaDest?" selected":"")+">"+_escAud(c.nombre||c.id)+"</option>";
+  }).join("");
+  return "<select id='edit-ctadest' style='font-size:11.5px;padding:3px 4px;border:1px solid var(--ok-ln);border-radius:5px;max-width:170px'>"+ops+"</select>";
+}
+function _planCtaSalida(r, nuevaId){
+  var vieja=r.cuentaDest||"";
+  var ctaV=(S.cuentas||[]).find(function(x){ return x.id===vieja; });
+  var ctaN=(S.cuentas||[]).find(function(x){ return x.id===nuevaId; });
+  if(!ctaV) return {ok:false, motivo:"la cuenta de antes ya no existe"};
+  if(!ctaN) return {ok:false, motivo:"no se encontró la cuenta nueva"};
+  if(ctaN.moneda!=="VES") return {ok:false, motivo:"la cuenta nueva no es de bolívares"};
+  var salioV=_r2c(-(r._mov||[]).reduce(function(s,m){ return s+(m.cuentaId===vieja?(parseFloat(m.delta)||0):0); },0));
+  var comV=_r2c(r.comisionBancoVes);
+  var principal=_r2c(salioV-comV);
+  if(!(principal>0)) return {ok:false, motivo:"no se encuentra lo que salió de "+(ctaV.nombre||"la cuenta")};
+  var tipo=_tipoComDeRemesa(r), fal=_numFallidos(r.intentosFallidos);
+  var comN=esBancoVES(nuevaId) ? _r2c(comisionTotalVES(tipo, r.cant, fal)) : 0;
+  var salioN=_r2c(principal+comN);
+  var calce=r.metodo==="calce";
+  var tvV=parseFloat(r.tv)||0, tvN=tvV, sinTasa=false;
+  if(!calce){
+    var t=getTasaVentaPonderada("VES", salioN, nuevaId);
+    if(t>0) tvN=Math.round(t*10000)/10000; else sinTasa=true;
+  }
+  var prV=parseFloat(r.pr)||0, prN=prV, uvN=parseFloat(r.uv)||0, cant=parseFloat(r.cant)||0;
+  if(!calce && tvV>0 && tvN>0){
+    var dUv=cant/tvN-cant/tvV;
+    uvN=Math.round((uvN+dUv)*10000)/10000;
+    prN=Math.round((prV-dUv-(comN/tvN-comV/tvV))*10000)/10000;
+  } else if(tvV>0 && comN!==comV){
+    prN=Math.round((prV-(comN-comV)/tvV)*10000)/10000;
+  }
+  var sim=simularConsumoFIFO(null,0,"VES",salioN,null,nuevaId);
+  var cubre=(sim.ventas||[]).reduce(function(s,v){ return s+(parseFloat(v.bs)||0); },0);
+  return {ok:true, vieja:vieja, nueva:nuevaId, ctaV:ctaV, ctaN:ctaN,
+          principal:principal, comV:comV, comN:comN, salioV:salioV, salioN:salioN,
+          tvV:tvV, tvN:tvN, prV:prV, prN:prN, uvN:uvN, calce:calce, sinTasa:sinTasa,
+          falta:_r2c(salioN-cubre)};
+}
+function _textoPlanCtaSalida(r, p){
+  var nV=p.ctaV.nombre||p.vieja, nN=p.ctaN.nombre||p.nueva;
+  var t="¿Cambiar la cuenta de donde salieron los Bs?\n\n"+
+    (r.cl||"")+" · "+f2(r.cant)+" Bs\n\n"+
+    "• "+nV+": +"+f2(p.salioV)+" Bs (vuelve)\n"+
+    "• "+nN+": −"+f2(p.salioN)+" Bs\n"+
+    "• Lotes FIFO: se devuelven a "+nV+" y se descuentan de "+nN+"\n";
+  if(p.comN!==p.comV) t+="• Comisión del banco: "+f2(p.comV)+" → "+f2(p.comN)+" Bs\n";
+  if(p.calce) t+="• Ganancia: no cambia (es un calce)\n";
+  else t+="• Ganancia: "+f2(p.prV)+" → "+f2(p.prN)+" USDT"+(p.tvN!==p.tvV?" (tasa de venta "+f2(p.tvV)+" → "+f2(p.tvN)+")":"")+"\n";
+  if(p.sinTasa) t+="\n⚠️ "+nN+" no tiene lotes con tasa: la ganancia queda con la tasa de antes.\n";
+  if(p.falta>0.01) t+="\n⚠️ Los lotes de "+nN+" no alcanzan: faltan "+f2(p.falta)+" Bs. ¿Ya registraste la venta de USDT que los trajo?\n";
+  return t+"\nEl número de la remesa y la entrada en "+(nombreCuentaEg(r.cuentaBanco)||"la cuenta de cobro")+" no se tocan.";
+}
+function _aplicarCtaSalida(r, p){
+  var ahora=Date.now();
+  // 1 · la cuenta vieja recupera lo que salió, y sus movimientos se van del _mov
+  r._mov=(r._mov||[]).filter(function(m){ return m.cuentaId!==p.vieja; });
+  p.ctaV.saldo=_r2c((parseFloat(p.ctaV.saldo)||0)+p.salioV); p.ctaV._mod=ahora;
+  // 2 · sus lotes recuperan lo que el ESPEJO dice que se gastó. Sin espejo (una
+  //     remesa vieja) se devuelve como en el borrado. Va ANTES de cambiar
+  //     cuentaDest: el recorrido de respaldo busca los lotes de la cuenta vieja.
+  var esp=((r._lotesConsumidos||{}).ventas)||[];
+  var devolver=esp.length ? Math.min(_r2c(esp.reduce(function(s,v){ return s+(parseFloat(v.bs)||0); },0)), _bsADevolver(r, r.cant))
+                          : _bsADevolver(r, r.cant);
+  _restaurarVentasFIFO(r, "VES", devolver);
+  r._lotesConsumidos=r._lotesConsumidos||{compras:[],ventas:[]};
+  r._lotesConsumidos.ventas=[];
+  // 3 · la cuenta nueva
+  r.cuentaDest=p.nueva;
+  if(r.entregas && r.entregas.length===1) r.entregas[0].cuentaId=p.nueva;
+  p.ctaN.saldo=_r2c((parseFloat(p.ctaN.saldo)||0)-p.salioN); p.ctaN._mod=ahora;
+  r._mov.push({cuentaId:p.nueva, delta:-p.principal});
+  if(p.comN>0) r._mov.push({cuentaId:p.nueva, delta:-p.comN});
+  var c=consumirLotesMon("VES", p.nueva, p.salioN);
+  if(c && c.ventas.length) r._lotesConsumidos.ventas=c.ventas;
+  // 4 · comisión y ganancia
+  r.comisionBancoVes=p.comN;
+  if(!p.calce){ r.tv=p.tvN; r.uv=p.uvN; }
+  r.pr=p.prN;
+  // Un cobro pendiente de esta remesa guarda también por dónde se pagó.
+  (S.cuentasCobrar||[]).forEach(function(cc){
+    if(cc.tipo==="brl" && ((cc.refUid&&r._uid)?cc.refUid===r._uid:cc.refN===r.n) && cc.cuentaDest===p.vieja) cc.cuentaDest=p.nueva;
+  });
+  logAudit("OPERACIÓN", "Cuenta de pago de #"+(r.n||"?")+" "+(r.cl||"")+": "+(p.ctaV.nombre||p.vieja)+" → "+(p.ctaN.nombre||p.nueva)+
+    " · "+f2(p.salioV)+" Bs vuelven / "+f2(p.salioN)+" Bs salen · ganancia "+f2(p.prV)+" → "+f2(p.prN));
+}
+
 // ── ✏️ Editar: la comisión se elige y se ve al instante ──
 // Lo entregado se recalcula igual que en saveEditRow, de aquí: escrito dos
 // veces, la vista previa mediría la comisión sobre otro monto.
@@ -35498,7 +35653,7 @@ function rTblUnificada(){
       "<td style='"+tdr+";font-size:12.5px;color:var(--az3-g)'>"+f2n(r.uc)+"</td>"+
       "<td style='"+tdr+";font-size:12.5px;color:var(--mo3-b)'>"+f2n(r.uv)+"</td>"+
       "<td style='"+tdc+";font-size:11.5px'>"+bancoOrigen+"</td>"+
-      "<td style='"+tdc+";font-size:11.5px'>"+bancoDest+"</td>"+
+      "<td style='"+tdc+";font-size:11.5px'>"+(isEd?_htmlEditCtaSalida(r,sc,bancoDest):bancoDest)+"</td>"+
       "<td style='"+tdc+"'>"+(isEd?_htmlEditComision(r,sc):comisDisplay)+"</td>"+
       "<td style='"+tdr+"'>"+ganDisplay+"</td>"+
       "<td style='"+tdc+";white-space:nowrap'>"+
