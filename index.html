@@ -3795,7 +3795,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261231_v387";
+var APP_VERSION = "20261231_v388";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -32956,6 +32956,8 @@ function rInformeCierre(){
   "<div style='display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:10px'>"+
     "<select onchange='S._cMes=this.value;S._cSec=\"resumen\";R()' style='flex:1;min-width:160px;padding:10px 12px;font-size:14px;border:1.5px solid #ddd;border-radius:9px;font-weight:700;font-family:inherit;cursor:pointer'>"+mesOpts+"</select>"+
     "<button onclick='generarInformePDF(S._cMes)' style='padding:10px 14px;background:#FFA31C;color:#fff;border:none;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>📄 PDF</button>"+
+    // ARREGLO 303: el mes en una imagen corta, para mandársela a Julio.
+    "<button onclick='imagenResumenMes(S._cMes,this)' style='padding:10px 14px;background:#2b6cb0;color:#fff;border:none;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>📸 Resumen</button>"+
     "<button onclick='generarCSVMayor(S._cMes)' style='padding:10px 14px;background:#1a7a3a;color:#fff;border:none;border-radius:9px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit' title='CSV estilo mayor para tu contador (asientos débito/crédito)'>📊 CSV mayor</button>"+
     // Este boton llamaba directo a ejecutarCierreMes() SIN preguntar nada. Un
     // toque de mas -esta pegado al de PDF- y el mes quedaba cerrado. Asi se le
@@ -35048,6 +35050,153 @@ function _htmlBotonImagenEgresos(mesKey){
     "</select>"+
     "<button type='button' onclick='imagenEgresosMes(this.previousElementSibling.value,this)' style='background:none;border:1px solid var(--ln);color:var(--tx2);padding:6px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>📸 Imagen del mes</button>"+
   "</div>";
+}
+// ══════════════════════════════════════════════════════════════════════
+// ARREGLO 303 · El mes en UNA imagen, para mandársela a Julio
+// ══════════════════════════════════════════════════════════════════════
+// Sus palabras del 31/12: "desde el mes pasado estoy tratando de enviarle a mi
+// esposo el PDF del mes y simplemente le llega en cero… quiero el informe muy
+// puntual, porque siento que eso tiene demasiada información que hasta a mí me
+// da flojera leerlo". Lo que pidió, en su orden: cuántas operaciones y de dónde
+// a dónde con su monto, cuánto se ganó, cuánto y en qué se gastó, cuánto quedó
+// de verdad, con qué plata cuenta y qué plata hay en la calle.
+//
+// Es una IMAGEN y no otro PDF porque la imagen del día (ARREGLO 256) ya le
+// llega bien por WhatsApp; el PDF largo se queda como estaba.
+//
+// NINGÚN número se calcula aquí por su cuenta (el 34,27 contra el 34,28):
+//   ganancia, gastos, utilidad ... calcMesCompleto()   (Cierre, Balance, PDF)
+//   en qué se gastó .............. _datosEgresosMes()  (la foto de egresos)
+//   libre de verdad .............. _caixinhaDelMes()   (la caixinha)
+//   dinero y calle ............... capitalRealTotal()  (Contabilidad, PDF)
+// y cada bloque se puede sumar a mano: sus filas dan su total.
+function _datosResumenMes(mk){
+  var rd=function(n){ return Math.round((parseFloat(n)||0)*100)/100; };
+  var c=calcMesCompleto(mk)||{};
+  // Las rutas: cuántos envíos, cuánto entró en SU moneda, cuánto salió en la
+  // suya y la ganancia. Cada moneda por su lado: sumar reales con bolívares da
+  // un número que no existe.
+  var rows=[].concat(filterByMes(S.brl||[],mk),filterByMes(S.vzla||[],mk),filterByMes(S.eeuu||[],mk));
+  var rut={};
+  rows.forEach(function(r){
+    var k=(r.orig||"?")+"→"+(r.dest||"?");
+    var o=rut[k]||(rut[k]={orig:r.orig||"?",dest:r.dest||"?",n:0,entro:0,salio:0,gan:0});
+    o.n++; o.entro+=parseFloat(r.am)||0; o.salio+=parseFloat(r.cant)||0; o.gan+=parseFloat(r.pr)||0;
+  });
+  var rutas=Object.keys(rut).map(function(k){ var o=rut[k]; o.entro=rd(o.entro); o.salio=rd(o.salio); o.gan=rd(o.gan); return o; })
+    .sort(function(a,b){ return b.n-a.n; });
+  // De dónde salió la ganancia: la misma construcción que la portada del PDF
+  // (ARREGLO 273). Remesas = bruta − mercancía − intereses, y de ahí se llega a
+  // miGanOperaciones con lo que se nombra aparte.
+  var ganMerc=rd(c.ganMercancia), ganPres=rd(c.ganPrestamos);
+  var ganRem=rd((c.ganBrutaTotal||0)-ganMerc-ganPres);
+  var piezas=[["Remesas",ganRem]];
+  if(Math.abs(ganMerc)>0.009) piezas.push(["Mercancía vendida",ganMerc]);
+  if(Math.abs(c.ganExtraEmp||0)>0.009) piezas.push(["Ganancias extra",rd(c.ganExtraEmp)]);
+  if((c.gasEEUU||0)>0.009) piezas.push(["Gastos de EE.UU. compartidos",-rd(c.gasEEUU*(1-(c.socioPorcentajeEE||0)/100))]);
+  if((c.socioParte||0)>0.009) piezas.push(["Parte de "+(c.socioNombreEE||"tu socio"),-rd(c.socioParte)]);
+  (c.comisionesSocios||[]).forEach(function(x){ if(Math.abs(x.monto)>0.009) piezas.push(["Parte de "+x.nombre,-rd(x.monto)]); });
+  var eg=_datosEgresosMes(mk);
+  // Cada categoría se redondea por su lado y la suma se iba un céntimo del
+  // total (noviembre: 902,35 contra 902,34). Lo que sobra va a la mayor, que es
+  // la única a la que un céntimo no le cambia la lectura (ARREGLO 141).
+  var cats=eg.cats.map(function(k){ return {cat:k.cat, usdt:k.usdt, n:k.n}; });
+  if(cats.length){
+    var dif=rd((c.egEmpPag||0)-cats.reduce(function(a,k){ return a+k.usdt; },0));
+    if(Math.abs(dif)<=0.05) cats[0].usdt=rd(cats[0].usdt+dif);
+  }
+  var cx=_caixinhaDelMes(mk);
+  var cap=(typeof capitalRealTotal==="function")?capitalRealTotal():null;
+  return {mes:mk, ops:c.ops||rows.length, rutas:rutas, piezas:piezas, gananciaOp:rd(c.miGanOperaciones),
+    ganPres:ganPres, egresos:rd(c.egEmpPag), cats:cats, util:rd(c.utilidadEmpresa), cx:cx, cap:cap};
+}
+var _IMG_RES_ANCHO=600;
+function _htmlImagenResumen(mk){
+  var C=_IMG_DIA_COL, d=_datosResumenMes(mk), W=_IMG_RES_ANCHO;
+  var p=mk.split("-"), titulo=getMesLabel(p[1],p[0]);
+  // El signo va UNA vez y delante del símbolo (usd(), ARREGLO 90).
+  var usd=function(v){ var n=Math.round((parseFloat(v)||0)*100)/100; return (n<0?"−$":"$")+f2(Math.abs(n)); };
+  var nat=function(v,m){ return m==="VES"?"Bs "+f0(v):_montoMon(v,m); };
+  var flag={BRL:"🇧🇷",VES:"🇻🇪",USD:"🇺🇸",USDT:"💰",COP:"🇨🇴",PEN:"🇵🇪",EUR:"🇪🇺"};
+  var tit=function(t,col){ return "<div style='font-size:12px;font-weight:800;color:"+(col||C.tx3)+";text-transform:uppercase;letter-spacing:.05em;margin:16px 0 7px'>"+t+"</div>"; };
+  var fila=function(l,v,col,pie,fuerte){
+    return "<div style='display:flex;justify-content:space-between;gap:10px;padding:5px 0;border-bottom:1px solid "+C.linea+"'>"+
+      "<span style='font-size:14px;color:"+C.tx+(fuerte?";font-weight:800":"")+"'>"+l+(pie?"<div style='font-size:11.5px;color:"+C.tx3+";margin-top:1px'>"+pie+"</div>":"")+"</span>"+
+      "<span style='font-size:"+(fuerte?"16px":"14px")+";font-weight:800;color:"+(col||C.tx)+";white-space:nowrap'>"+v+"</span></div>";
+  };
+  var total=function(l,v,col){
+    return "<div style='display:flex;justify-content:space-between;gap:10px;padding:8px 10px;margin-top:4px;border-radius:8px;background:"+C.linea+"'>"+
+      "<span style='font-size:15px;font-weight:800;color:"+C.tx+"'>"+l+"</span><span style='font-size:18px;font-weight:900;color:"+col+";white-space:nowrap'>"+v+"</span></div>";
+  };
+  // 1 · Operaciones por ruta.
+  var rutasH=d.rutas.map(function(r){
+    // "Compra, no gana" solo cuando de verdad no ganó: antes del ARREGLO 254
+    // una vuelta sí apuntaba ganancia (octubre: 75,85), y esconderla dejaría la
+    // lista sin sumar lo que dice "Remesas".
+    var vuelta=r.orig==="VES"&&r.dest==="BRL"&&Math.abs(r.gan)<0.01;
+    return fila((flag[r.orig]||"")+" "+_escAud(r.orig)+" → "+(flag[r.dest]||"")+" "+_escAud(r.dest)+" · <b>"+r.n+"</b> envío"+(r.n===1?"":"s"),
+      vuelta?"<span style='color:"+C.tx3+";font-weight:600;font-size:12.5px'>compra, no gana</span>":usd(r.gan),
+      vuelta?C.tx3:(r.gan<0?C.mal:C.ok),
+      "entró "+_escAud(nat(r.entro,r.orig))+" · salió "+_escAud(nat(r.salio,r.dest)));
+  }).join("");
+  // 2 · Ganancia: las piezas suman miGanOperaciones.
+  var ganH=d.piezas.map(function(x){ return fila(_escAud(x[0]),usd(x[1]),x[1]<0?C.mal:C.ok); }).join("")+
+    total("Ganaste",usd(d.gananciaOp),C.ok)+
+    (d.ganPres>0.009?"<div style='font-size:11.5px;color:"+C.tx3+";margin-top:5px'>Aparte: "+usd(d.ganPres)+" de intereses de préstamos (no cuentan para la utilidad).</div>":"");
+  // 3 · Gastos por categoría, del mayor al menor.
+  var gasH=(d.cats.length?d.cats.map(function(k){ return fila(_escAud(k.cat),"−"+usd(k.usdt).replace("−",""),C.mal,k.n+" gasto"+(k.n===1?"":"s")); }).join(""):
+      "<div style='font-size:13px;color:"+C.tx3+"'>Sin gastos de la empresa este mes.</div>")+
+    total("Gastaste","−"+usd(d.egresos).replace("−",""),C.mal);
+  // 4 · Lo que quedó y lo que de verdad está libre (la cuenta de la caixinha).
+  var cx=d.cx;
+  var quedoH=total("Quedó (utilidad)",usd(d.util),d.util<0?C.mal:C.ok)+
+    (cx.fiado>0.009?fila("− Vendido fiado, sin cobrar todavía","−"+usd(cx.fiado).replace("−",""),C.avi):"")+
+    (cx.cobradoAntes>0.009?fila("+ Cobrado de ventas fiadas de antes",usd(cx.cobradoAntes),C.ok):"")+
+    (cx.pend>0.009?fila("− Gastos por pagar todavía","−"+usd(cx.pend).replace("−",""),C.avi):"")+
+    (cx.retiro>0.009?fila(cx.adel>cx.sueldo+0.009?"− Lo que sacaste para ti":"− Tu sueldo","−"+usd(cx.retiro).replace("−",""),C.avi,
+      cx.adel>cx.sueldo+0.009?"tu sueldo del mes era "+usd(cx.sueldo):""):"")+
+    total("Libre de verdad",usd(cx.gan),cx.gan<0?C.mal:C.ok);
+  // 5 · El dinero: las mismas piezas que suma capitalRealTotal(), así que dan
+  // su total. Es el de HOY, también para un mes pasado (como la portada del PDF).
+  var capH="";
+  if(d.cap){
+    var k=d.cap, cuenta=Math.round(((k.enCuentas||0)+(k.enReserva||0))*100)/100;
+    var calle=Math.round(((k.enPrestamos||0)+(k.porCobrar||0))*100)/100;
+    var porMon=(k.porMoneda||[]).filter(function(m){ return Math.abs(m.enCuentas)>0.009; })
+      .map(function(m){ return nat(m.enCuentas,m.moneda); }).join(" · ");
+    capH=fila("💵 Con qué cuentas",usd(cuenta),C.info,"en cuentas "+usd(k.enCuentas)+(k.enReserva>0.009?" + reserva "+usd(k.enReserva):"")+(porMon?"<br>"+_escAud(porMon):""))+
+      fila("🤝 En la calle",usd(calle),C.avi,"prestado "+usd(k.enPrestamos)+" + por cobrar de remesas "+usd(k.porCobrar)+
+        (k.interesPrestamos>0.009?"<br>(más "+usd(k.interesPrestamos)+" de intereses por cobrar, que no suman)":""))+
+      ((k.enMercancia||0)>0.009?fila("📦 En mercancía",usd(k.enMercancia),C.tx,"a lo que costó"):"")+
+      ((k.deudaParcelas||0)>0.009?fila("− Debes de mercancía en parcelas","−"+usd(k.deudaParcelas).replace("−",""),C.mal):"")+
+      ((k.sueldoPendiente||0)>0.009?fila("− Tu sueldo sin apartar","−"+usd(k.sueldoPendiente).replace("−",""),C.mal):"")+
+      total("Tienes en total",usd(k.total),C.info)+
+      (k.sinTasa&&k.sinTasa.length?"<div style='font-size:11.5px;color:"+C.mal+";margin-top:5px'>Incompleto: falta la tasa de "+_escAud(k.sinTasa.filter(_unicos).join(", "))+".</div>":"");
+  }
+  var ahora=new Date();
+  var hora=String(ahora.getDate()).padStart(2,"0")+"/"+String(ahora.getMonth()+1).padStart(2,"0")+" "+
+           String(ahora.getHours()).padStart(2,"0")+":"+String(ahora.getMinutes()).padStart(2,"0");
+  return "<div id='_imgResCard' style='width:"+W+"px;box-sizing:border-box;background:"+C.fondo+";padding:18px;"+
+      "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:"+C.tx+"'>"+
+    "<div style='background:"+C.tarjeta+";border:1px solid "+C.linea+";border-radius:12px;padding:16px'>"+
+      "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:10px'>"+
+        "<div><div style='font-size:21px;font-weight:800;color:"+C.tx+"'>📊 Resumen de "+_escAud(titulo)+"</div>"+
+          "<div style='font-size:14px;color:"+C.tx2+";margin-top:3px'><b>"+d.ops+"</b> operaciones</div></div>"+
+        "<div style='text-align:right'><div style='font-size:26px;font-weight:900;color:"+(d.util<0?C.mal:C.ok)+";white-space:nowrap'>"+usd(d.util)+"</div>"+
+          "<div style='font-size:11.5px;color:"+C.tx3+"'>quedó del mes · USDT</div></div>"+
+      "</div>"+
+      tit("Envíos")+(rutasH||"<div style='font-size:13px;color:"+C.tx3+"'>Sin operaciones este mes.</div>")+
+      tit("Ganancia",C.ok)+ganH+
+      tit("Gastos",C.mal)+gasH+
+      tit("Lo que quedó",C.ok)+quedoH+
+      (capH?tit("Tu dinero hoy · "+hora.slice(0,5),C.info)+capH:"")+
+    "</div>"+
+    // La versión va DENTRO de la imagen (ARREGLO 84).
+    "<div style='font-size:11px;color:"+C.tx3+";text-align:right;margin-top:8px'>Centro de Gestión · "+_escAud(APP_VERSION)+" · generada "+hora+" · montos en USDT</div>"+
+  "</div>";
+}
+function imagenResumenMes(mk, btn){
+  _descargarImagenFija(_htmlImagenResumen(mk), "_imgResCard", _IMG_RES_ANCHO, 3, "Resumen_"+mk+".png", btn);
 }
 function rDiario(){
   // Default to "todos" if current month has no ops, so user sees all data

@@ -8041,3 +8041,27 @@ Nueva            164       72
 
 Comprobado: las 24 pestañas salen **idénticas** carácter por carácter (salvo el
 número de versión), capital y tasas iguales. 8 pruebas negativas, 8 cazadas.
+
+---
+
+## El mes en una imagen, para Julio (ARREGLO 303)
+
+Sus palabras del 31/12: el PDF del mes *"le llega en blanco"* a Julio, y
+*"quiero el informe muy puntual… hasta a mí me da flojera leerlo"*. **📸
+Resumen** en Cierre de Mes descarga un PNG del mes elegido (`S._cMes`): envíos
+por ruta, ganancia, gastos por categoría, lo que quedó y lo libre, y el dinero.
+
+- **Imagen, no PDF**: la del día (ARREGLO 256) le llega bien por WhatsApp. El
+  informe largo no se tocó. El PDF en blanco no se reprodujo aquí (sale con
+  contenido); si vuelve a pasar, hay que saber qué botón usa y si lo ve ella.
+- **Ningún número se calcula aquí** (`_datosResumenMes`): ganancia, gastos y
+  utilidad de `calcMesCompleto`, categorías de `_datosEgresosMes`, lo libre de
+  `_caixinhaDelMes`, el dinero de `capitalRealTotal`. Cada bloque suma su
+  total: remesas = bruta − mercancía − intereses (la portada del PDF), y el
+  céntimo de redondear las categorías va a la mayor (ARREGLO 141).
+- **El dinero es el de HOY**, también para un mes pasado, y la imagen lo dice
+  con la fecha.
+- **Rutas en su moneda**, sin sumar monedas. *"Compra, no gana"* solo si la
+  vuelta de verdad no ganó (antes del 254 sí ganaban).
+- Mismos colores, ancho fijo (600), divs y descarga de la imagen del día
+  (`_descargarImagenFija`, `_IMG_DIA_COL`); la versión va dentro.
