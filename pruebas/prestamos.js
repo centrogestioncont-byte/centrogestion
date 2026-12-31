@@ -17207,5 +17207,44 @@ console.log("\nARREGLO 301 · el ✏️ no convierte lo que debe en la remesa en
   ok(c.monto===212 && c.ganancia===5.4414, "una remesa pendiente ENTERA sigue cobrando el monto entero");
 }
 
+// ── ARREGLO 302 · la app no puede tardar en cada toque, ni cerrar el teclado ──
+console.log("\nARREGLO 302 · rapidez y el filtro de Operaciones");
+{
+  // 1 · El año de un lote se recuerda por texto y por DÍA, y da lo mismo que antes.
+  let hoy="2026-12-01";
+  const fns=new Function("td",["_fechaLote","_isoDeFechaLote","_diasEnElFuturo"].map(sacarFuncion).join("\n")+
+    ";return {m:_isoDeFechaLote,c:function(x){_isoDeFechaLote._m=null;return _isoDeFechaLote(x);}};")(()=>hoy);
+  const casos=["12/30","01/05","05/10","10/12","12/9/26","30/12/26",""];
+  ok(casos.every(x=>fns.m(x)===fns.c(x)) && casos.every(x=>fns.m(x)===fns.c(x)),
+     "con memoria da lo mismo que sin ella, también la segunda vez");
+  const a=fns.m("01/20"); hoy="2026-12-30"; const b=fns.m("01/20");
+  ok(a==="2026-01-20" && b==="2027-01-20", "al cambiar el día no contesta con el del día anterior", a+" "+b);
+  // 2 · La tasa de referencia solo se recuerda DENTRO de un dibujo.
+  const tr=sacarFuncion("tasaDeReferencia"), rr=sacarFuncion("R");
+  ok(/if\(m && \(k in m\)\) return m\[k\];\s*var r=_calc\(\);\s*if\(m\) m\[k\]=r;/.test(tr),
+     "fuera de un dibujo la tasa se calcula siempre de nuevo");
+  ok(/_memoDibujo=\{\};[^\n]*\n\s*try\{ el\.innerHTML=rMain\(\); \} finally \{ _memoDibujo=null; \}/.test(rr),
+     "R() abre la memoria solo para rMain y la tira en su finally");
+  ok(!/_memoDibujo=\{\}/.test(HTML.replace(rr,"").replace(sacarFuncion("_opsBuscar"),"")),
+     "nadie más deja la memoria abierta");
+  // 3 · El formato de números sale idéntico a toLocaleString.
+  const fm=new Function(sacarFuncion("r4")+";"+["f2","f4","f0","f2n"].map(sacarFuncion).join("\n")+";return {f2:f2,f4:f4,f0:f0,f2n:f2n};")();
+  const nums=[0,1,-73.26,1234.5,1018.97,0.12345,99999999.999,-0.004,5.0855];
+  const loc=(n,mn,mx)=>(Math.round(n*1e4)/1e4).toLocaleString("es-VE",{minimumFractionDigits:mn,maximumFractionDigits:mx});
+  ok(nums.every(n=>fm.f2(n)===loc(n,2,2)&&fm.f4(n)===loc(n,2,4)&&fm.f0(n)===loc(n,0,0)&&fm.f2n(n)===loc(n,2,2)&&fm.f2n(n,0)===loc(n,0,0)&&fm.f2n(n,4)===loc(n,2,4)),
+     "f2, f4, f0 y f2n escriben exactamente lo mismo que antes");
+  // 4 · El buscador de Operaciones no repinta el campo donde escribe.
+  const ops=sacarFuncion("rTblUnificada"), ob=sacarFuncion("_opsBuscar");
+  ok(/id='ops-buscador'[^\n]*oninput='_opsBuscar\(this\.value\)'/.test(ops) && !/oninput='S\._ops\.q=this\.value;R\(\)'/.test(ops),
+     "el campo llama a _opsBuscar, no a R()");
+  ok(ops.indexOf("id='ops-buscador'") < ops.indexOf("<div id='ops-cuerpo'>"),
+     "y el campo queda FUERA de lo que se rehace");
+  ok((ops.match(/return html\+"<\/div>";/g)||[]).length===2,
+     "los dos return cierran #ops-cuerpo");
+  ok(!/\bR\(\)/.test(ob.replace(/\/\/[^\n]*/g,"")) && /vivo\.innerHTML=nuevo\.innerHTML/.test(ob) && /rTblUnificada\(\)/.test(ob),
+     "_opsBuscar rehace solo la lista, con la misma función que la dibuja");
+  ok(/value='"\+_escAud\(f\.q\|\|""\)\+"'/.test(ops), "lo escrito se escapa al volver a dibujarlo");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);

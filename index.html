@@ -3172,9 +3172,15 @@ function _avisoCambioSaldo(c,antes,nuevo,delta){
   }
   return txt+"\n¿Correcto?";
 }
-function f2(n){return r4(n).toLocaleString("es-VE",{minimumFractionDigits:2,maximumFractionDigits:2});}
-function f4(n){return r4(n).toLocaleString("es-VE",{minimumFractionDigits:2,maximumFractionDigits:4});}
-function f0(n){return r4(n).toLocaleString("es-VE",{minimumFractionDigits:0,maximumFractionDigits:0});}
+// ARREGLO 302: toLocaleString con opciones arma un formateador nuevo en CADA
+// número, y Operaciones dibuja miles: medido con su export, f2n solo eran
+// ~18 ms de cada repintado. Cada función guarda el suyo. Es el mismo formato
+// "es-VE" con las mismas opciones, así que el texto sale idéntico (comprobado
+// en las 24 pestañas, carácter por carácter). Va dentro de la propia función
+// para que siga funcionando suelta, sin depender de nada más.
+function f2(n){var f=f2._f||(f2._f=new Intl.NumberFormat("es-VE",{minimumFractionDigits:2,maximumFractionDigits:2}));return f.format(r4(n));}
+function f4(n){var f=f4._f||(f4._f=new Intl.NumberFormat("es-VE",{minimumFractionDigits:2,maximumFractionDigits:4}));return f.format(r4(n));}
+function f0(n){var f=f0._f||(f0._f=new Intl.NumberFormat("es-VE",{minimumFractionDigits:0,maximumFractionDigits:0}));return f.format(r4(n));}
 // ── ARREGLO 109 · f2n NO EXISTIA, y se llamaba en 24 sitios ─────────────────
 //
 // Sus palabras (11/10/2026): "le doy a pegar el texto que extraigo de la
@@ -3199,7 +3205,9 @@ function f0(n){return r4(n).toLocaleString("es-VE",{minimumFractionDigits:0,maxi
 // comporta como f2, f2n(x,0) como f0 y f2n(x,4) como f4.
 function f2n(n,dec){
   var d=(dec===undefined)?2:dec;
-  return r4(n).toLocaleString("es-VE",{minimumFractionDigits:Math.min(d,2),maximumFractionDigits:d});
+  var c=f2n._c||(f2n._c={}), f=c[d];   // ARREGLO 302: un formateador por decimales
+  if(!f) f=c[d]=new Intl.NumberFormat("es-VE",{minimumFractionDigits:Math.min(d,2),maximumFractionDigits:d});
+  return f.format(r4(n));
 }
 function ds(s){
   // Parse ISO date (yyyy-mm-dd) → dd/mm/yy
@@ -3787,7 +3795,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261231_v386";
+var APP_VERSION = "20261231_v387";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -8296,7 +8304,20 @@ function efectoTasasDesde(desdeIso, hastaIso){
 // con la fecha de la apertura hace falta un año: se toma el actual, y si eso
 // deja el lote en el futuro se entiende que es del año pasado. Es lo mismo que
 // asume ordenFIFO, y aquí solo decide si un lote entra o no en la ventana.
+// ARREGLO 302: se recuerda por fecha escrita y por DÍA. Medido con su export
+// del 30/12: cada toque de pestaña la llamaba ~30.000 veces (tasaDeReferencia
+// recorre todos los lotes, ~120 veces por dibujo) y cada llamada creaba tres
+// Date. Es lo que hacía que los botones tardaran. El resultado depende SOLO
+// del texto de la fecha y de hoy, así que recordarlo no puede dar un número
+// viejo: al cambiar el día se tira entero. No es un memo por tiempo como el
+// que el ARREGLO 132 prohibió — ahí la respuesta dependía de los datos.
 function _isoDeFechaLote(f){
+  var hoy=td(), m=_isoDeFechaLote._m;
+  if(!m || m.hoy!==hoy) m=_isoDeFechaLote._m={hoy:hoy, v:Object.create(null)};
+  var k=String(f);
+  if(k in m.v) return m.v[k];
+  return (m.v[k]=_calc());
+  function _calc(){
   var p=String(_fechaLote(f)||"").split("/");
   if(p.length!==2) return "";
   var mm=String(p[0]).padStart(2,"0"), dd=String(p[1]).slice(0,2).padStart(2,"0");
@@ -8312,6 +8333,7 @@ function _isoDeFechaLote(f){
   // que pasó de verdad.
   if(_diasEnElFuturo(iso)<-300 && _diasEnElFuturo((a+1)+"-"+mm+"-"+dd)<=30) return (a+1)+"-"+mm+"-"+dd;
   return iso;
+  }
 }
 
 // ── ARREGLO 146 · ¿gana o pierde? mes a mes ────────────────────────────────
@@ -9829,7 +9851,23 @@ function _tasaMercadoDe(moneda){
   return t;
 }
 
+// ARREGLO 302: dentro de UN dibujo la respuesta se recuerda. Medido con su
+// export del 30/12: cada toque de pestaña la pedía ~120 veces (la cabecera,
+// el capital, los avisos de tasa…), y cada vez recorría los ~550 lotes vivos y
+// archivados. Mientras se dibuja no cambia ningún dato suyo, así que las 120
+// respuestas eran la misma. _memoDibujo solo existe DENTRO de R() y se tira
+// en su finally: fuera de un dibujo (al guardar, al simular, al importar) se
+// calcula siempre de nuevo. No es el memo por tiempo que prohibió el ARREGLO
+// 132: ése podía contestar con datos de otro momento; éste vive lo que dura
+// un dibujo.
+var _memoDibujo=null;
 function tasaDeReferencia(moneda){
+  var m=(typeof _memoDibujo!=="undefined")?_memoDibujo:null, k="tr|"+moneda;
+  if(m && (k in m)) return m[k];
+  var r=_calc();
+  if(m) m[k]=r;
+  return r;
+  function _calc(){
   if(moneda==="USDT") return {tasa:1, origen:"usdt"};
   var fija=_tasaFijadaAMano(moneda);
   if(fija!==null) return {tasa:fija, origen:"fijada", meta:(S._tasasDiaMeta||{})[moneda]||{}};
@@ -9890,6 +9928,7 @@ function tasaDeReferencia(moneda){
   var v=parseFloat((S.tasasDia||{})[moneda]);
   if(v>0) return {tasa:v, origen:"escrita", meta:(S._tasasDiaMeta||{})[moneda]||{}};
   return {tasa:null, origen:"ninguna"};
+  }
 }
 
 // La hora de un lote cuando el id no es un Date.now() usable: aproxima al
@@ -30365,7 +30404,8 @@ function R(){
   // Guardar posición de scroll antes de re-renderizar
   var _scrollEl = document.querySelector(".panel > div:last-child");
   var _scrollTop = _scrollEl ? _scrollEl.scrollTop : 0;
-  el.innerHTML=rMain();
+  _memoDibujo={};   // ARREGLO 302: vive solo lo que dura este dibujo
+  try{ el.innerHTML=rMain(); } finally { _memoDibujo=null; }
   // Restaurar scroll después de renderizar
   setTimeout(function(){
     var _newScrollEl = document.querySelector(".panel > div:last-child");
@@ -35388,12 +35428,17 @@ function rTblUnificada(){
     }).join("");
   html =
   "<div style='display:flex;flex-wrap:wrap;gap:8px;margin-bottom:12px;align-items:center'>"+
-    "<input placeholder='🔍 Cliente, ID, ruta...' value='"+(f.q||"")+"' oninput='S._ops.q=this.value;R()' "+
+    // ARREGLO 302: filtra SIN repintar el campo. Con R() en cada letra la
+    // pantalla entera se rehacía, el campo se destruía y el teclado se cerraba:
+    // había que tocar otra vez para cada letra. _opsBuscar rehace solo
+    // #ops-cuerpo, que está fuera de esta fila, y espera a que deje de teclear.
+    "<input id='ops-buscador' autocomplete='off' placeholder='🔍 Cliente, ID, ruta...' value='"+_escAud(f.q||"")+"' oninput='_opsBuscar(this.value)' "+
       "style='flex:1;min-width:160px;padding:10px 12px;font-size:14px;border:1.5px solid var(--ln);border-radius:9px;font-family:inherit'>"+
     "<select onchange='S._ops.mes=this.value;R()' style='padding:10px 12px;font-size:13px;border:1.5px solid var(--ln);border-radius:9px;font-weight:700;font-family:inherit;cursor:pointer'>"+
       mesOpts+
     "</select>"+
   "</div>"+
+  "<div id='ops-cuerpo'>"+   // ARREGLO 302: lo que rehace _opsBuscar (se cierra en los dos return)
   // Chips de fuente
   "<div style='display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px'>"+
     "<button onclick='S._ops.src=\"\";S._ops.ruta=\"\";R()' style='padding:7px 13px;border:1.5px solid "+(f.src===""&&f.ruta===""?"var(--ac)":"var(--ln)")+";border-radius:20px;font-size:13px;font-weight:700;cursor:pointer;background:"+(f.src===""&&f.ruta===""?"var(--am6-c)":"var(--sup)")+";color:"+(f.src===""&&f.ruta===""?"var(--am3)":"var(--tx2b)")+";font-family:inherit'>Todas ("+opsTotal+")</button>"+
@@ -35480,7 +35525,7 @@ function rTblUnificada(){
   // ── Tabla de operaciones ─────────────────────────────────────
   if(!fil.length){
     html += "<div style='text-align:center;padding:32px;color:var(--tx4);font-size:13px'>Sin operaciones con los filtros actuales</div>";
-    return html;
+    return html+"</div>";   // cierra #ops-cuerpo
   }
 
   var cuentasNom={}; S.cuentas.forEach(function(c){cuentasNom[c.id]=c.nombre||c.id;});
@@ -35719,7 +35764,35 @@ function rTblUnificada(){
   totalesBar+
   "</div>";
 
-  return html;
+  return html+"</div>";   // cierra #ops-cuerpo
+}
+
+// ARREGLO 302 · el filtro de Operaciones no puede cerrar el teclado en cada letra
+//
+// Sus palabras del 31/12: "cuando voy a colocar por nombre… tengo que escribir
+// letra, después pone otra vez el teclado y pone otra letra. O sea, no puedo
+// filtrar bien por nombre". El oninput llamaba a R(): la pantalla entera se
+// rehacía con cada letra, el campo donde escribía se destruía y el teléfono
+// cerraba el teclado (ARREGLO 32 otra vez).
+//
+// Es el patrón del buscador de Préstamos: el campo NO se repinta. La lista sale
+// de rTblUnificada() —la misma función que dibuja la pestaña, así que no hay
+// una segunda forma de filtrar— y de su resultado solo se copia #ops-cuerpo.
+// Espera 250 ms a que deje de teclear: con cientos de filas, rehacer la tabla
+// en cada letra es lo que la hacía sentirse trabada.
+function _opsBuscar(v){
+  if(!S._ops) S._ops={};
+  S._ops.q=v;
+  clearTimeout(_opsBuscar._t);
+  _opsBuscar._t=setTimeout(function(){
+    var vivo=document.getElementById("ops-cuerpo");
+    if(!vivo) return;   // ya se fue de la pestaña: el próximo dibujo lo usa
+    var tmp=document.createElement("div");
+    _memoDibujo={};
+    try{ tmp.innerHTML=rTblUnificada(); } finally { _memoDibujo=null; }
+    var nuevo=tmp.querySelector("#ops-cuerpo");
+    if(nuevo) vivo.innerHTML=nuevo.innerHTML;
+  },250);
 }
 function rTblEE(){
   var _eeMesAct=getMesKeyActual();
