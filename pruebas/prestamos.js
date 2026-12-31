@@ -17246,5 +17246,23 @@ console.log("\nARREGLO 302 · rapidez y el filtro de Operaciones");
   ok(/value='"\+_escAud\(f\.q\|\|""\)\+"'/.test(ops), "lo escrito se escapa al volver a dibujarlo");
 }
 
+// ── ARREGLO 303 · el mes en una imagen: cada número sale de su sitio ──
+console.log("\nARREGLO 303 · resumen del mes en imagen");
+{
+  const dr=sacarFuncion("_datosResumenMes").replace(/\/\/[^\n]*/g,"");
+  const hr=sacarFuncion("_htmlImagenResumen");
+  ok(/calcMesCompleto\(mk\)/.test(dr) && /_datosEgresosMes\(mk\)/.test(dr) && /_caixinhaDelMes\(mk\)/.test(dr) && /capitalRealTotal\(\)/.test(dr),
+     "ganancia, gastos, libre y dinero salen de las funciones de siempre");
+  ok(/ganRem=rd\(\(c\.ganBrutaTotal\|\|0\)-ganMerc-ganPres\)/.test(dr), "remesas = bruta − mercancía − intereses, como la portada del PDF");
+  ok(/cats\[0\]\.usdt=rd\(cats\[0\]\.usdt\+dif\)/.test(dr), "el céntimo del redondeo va a la categoría mayor");
+  ok(/Math\.abs\(r\.gan\)<0\.01/.test(hr), "'compra, no gana' solo cuando la vuelta no ganó");
+  ok(/cx\.fiado/.test(hr) && /cx\.pend/.test(hr) && /cx\.retiro/.test(hr) && /cx\.cobradoAntes/.test(hr) && /usd\(cx\.gan\)/.test(hr),
+     "'libre de verdad' enseña todas las piezas que lo restan");
+  ok(/k\.deudaParcelas/.test(hr) && /k\.sueldoPendiente/.test(hr) && /k\.enMercancia/.test(hr) && /usd\(k\.total\)/.test(hr),
+     "'tienes en total' enseña lo que capitalRealTotal resta y suma");
+  ok(/APP_VERSION/.test(hr), "la versión va dentro de la imagen");
+  ok(/imagenResumenMes\(S\._cMes,this\)/.test(sacarFuncion("rInformeCierre")), "el botón está en Cierre de Mes, con el mes elegido");
+}
+
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
 process.exit(fallos ? 1 : 0);
