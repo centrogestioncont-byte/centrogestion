@@ -8001,3 +8001,43 @@ quedó con 194 de más y un lote de reales que no existe.
 - **Volver a guardar la remesa con ✏️ repara el cobro** que ya quedó mal.
 - Revisado su export: era el único cobro afectado. A mano: borrar el abono de
   194 (baja la cuenta y quita su lote) y guardar otra vez la remesa con ✏️.
+
+---
+
+## Cada toque recalculaba lo mismo cientos de veces (ARREGLO 302)
+
+Sus palabras del 31/12: *"la aplicación tarda mucho en responder a los
+botones"* y, en Operaciones, *"tengo que escribir letra, después pone otra vez
+el teclado y pone otra letra"*.
+
+Medido con su export del 30/12, en un solo toque de pestaña: la tasa de
+referencia se pedía **~120 veces** (cada una recorría los ~550 lotes) y la
+fecha de cada lote viejo se deducía **~30.000 veces**. Todo con el mismo
+resultado.
+
+```
+                v386     v387   (ms en la PC; el teléfono tarda varias veces más)
+Contabilidad   4.908      113
+Cierre         1.402       78
+Operaciones      378      276
+Por cobrar       259       66
+Préstamos        194       71
+Nueva            164       72
+```
+
+- **La tasa de referencia se recuerda DENTRO de un dibujo** (`_memoDibujo`, que
+  abre `R()` alrededor de `rMain()` y tira en su `finally`). Fuera de un dibujo
+  —guardar, simular, importar— se calcula siempre. No es el memo por tiempo que
+  prohibió el ARREGLO 132: éste no vive más que un dibujo.
+- **El año de un lote se recuerda por su texto y por el DÍA**
+  (`_isoDeFechaLote`): solo depende de los dos, así que no puede dar un número
+  viejo.
+- **`f2`, `f4`, `f0` y `f2n` guardan su formateador.** Mismo `es-VE`, mismas
+  opciones: el texto sale idéntico.
+- **El buscador de Operaciones no repinta el campo** (`_opsBuscar`, el patrón
+  de Préstamos): rehace solo `#ops-cuerpo` con `rTblUnificada()`, 250 ms
+  después de la última letra. Antes llamaba a `R()` en cada letra y el teléfono
+  cerraba el teclado (ARREGLO 32).
+
+Comprobado: las 24 pestañas salen **idénticas** carácter por carácter (salvo el
+número de versión), capital y tasas iguales. 8 pruebas negativas, 8 cazadas.
