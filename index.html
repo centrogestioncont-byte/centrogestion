@@ -3787,7 +3787,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20261228_v385";
+var APP_VERSION = "20261231_v386";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -11996,9 +11996,29 @@ function saveEditRow(){
   if(cobrar){
     // ARREGLO 292: era `am`, que solo existe si cambió un número. Editando otra
     // cosa, el cobro pendiente se quedaba SIN monto.
-    cobrar.monto=parseFloat(row.am)||0;
+    // ARREGLO 301: pero un cobro PARCIAL (ARREGLO 44: el cliente pagó una parte
+    // y "Le presto" el resto) no es la remesa entera, es solo lo que debe. Esto
+    // le escribía el monto completo: el 30/12 una clienta pagó 194 de 212 y debía 18,
+    // ella editó la remesa con ✏️ y el cobro pasó a 212. Abonó los 194 creyendo
+    // que no se había guardado y la cuenta quedó con 194 de más. Lo que debe
+    // es lo que no entró en ninguna cuenta: el monto menos las filas pagadas,
+    // que la edición no toca. Ganancia y USDT van en la misma proporción.
+    var _amCob=parseFloat(row.am)||0;
+    if(cobrar.parcial){
+      var _debeCob=parseFloat(cobrar.monto)||0;
+      if(row.pagos&&row.pagos.length){
+        var _entroCob=sumaPagos((row.pagos||[]).filter(function(p){return p.cuentaId!==PAGO_DEBE;}));
+        _debeCob=Math.max(0, Math.round((_amCob-_entroCob)*100)/100);
+      }
+      var _frCob=_amCob>0?_debeCob/_amCob:0;
+      cobrar.monto=_debeCob;
+      cobrar.ganancia=r4((parseFloat(row.pr)||0)*_frCob);
+      cobrar.usdtValor=r4((parseFloat(row.uc)||0)*_frCob);
+    } else {
+      cobrar.monto=_amCob;
+      cobrar.ganancia=row.pr;
+    }
     cobrar.moneda=row.orig;
-    cobrar.ganancia=row.pr;
   }
   S.editRow=null;saveData();R();
 }
