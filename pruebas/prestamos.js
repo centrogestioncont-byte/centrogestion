@@ -620,7 +620,9 @@ ok(F._mesesDesde("no-es-fecha").length === 0, "una fecha invalida no cuelga");
 const hoyMes = new Date().getFullYear() + "-" + String(new Date().getMonth() + 1).padStart(2, "0");
 const ms = F._mesesDesde(new Date().toISOString().slice(0, 10));
 ok(ms.length === 1 && ms[0] === hoyMes, "abrir hoy da un solo mes: el actual", ms.join());
-const d = new Date(); d.setMonth(d.getMonth() - 3);
+// Al día 15 antes de restar: el 31/12 menos 3 meses con setMonth() a secas cae
+// en el 31/09, que no existe, y salta al 01/10 (la trampa de _sumarMeses).
+const d = new Date(); d.setDate(15); d.setMonth(d.getMonth() - 3);
 ok(F._mesesDesde(d.toISOString().slice(0, 10)).length === 4,
    "tres meses atras dan cuatro meses contando el actual",
    F._mesesDesde(d.toISOString().slice(0, 10)).length);
@@ -17176,6 +17178,33 @@ console.log("\nARREGLO 299 · importar: 260 entra con su nombre, no como WHATSAP
   ok(f("26","WHATSAPP").errores.length===1, "26 no es 260: no se busca por parecido");
   ok(!/<b/.test(f("<b>","WHATSAPP").errores.join()), "el código del archivo se escapa");
   ok(/!r\.tasaRara && !r\.cliOtro;/.test(sacarFuncion("_impRecalcular")), "y la del nombre distinto nace desmarcada");
+}
+
+// ── ARREGLO 301 · editar una remesa con pago partido deja el cobro en lo que debe ──
+console.log("\nARREGLO 301 · el ✏️ no convierte lo que debe en la remesa entera");
+{
+  const correr = function(fila, cobros){
+    const SX = {editRow:{type:"brl", n:1335}, brl:[fila], vzla:[], eeuu:[], cuentasCobrar:cobros};
+    const doc = {getElementById:function(){ return null; }};
+    new Function("S","document","alert","confirm","logAudit","saveData","R","_leerNumero","_ajustarComisionRemesa","COM","PAGO_DEBE",
+      sacarFuncion("r4")+";"+sacarFuncion("sumaPagos")+";"+sacarFuncion("saveEditRow")+";saveEditRow();")(
+      SX, doc, function(){}, function(){return true;}, function(){}, function(){}, function(){}, function(){return NaN;},
+      function(){return {ok:true};}, function(){return 0;}, "__debe__");
+  };
+  // Su remesa del 30/12: 212 R$, 194 a una cuenta y 18 que debe.
+  const rosa = function(){ return {n:1335, d:"30/12/26", cl:"CLIENTA", am:212, orig:"BRL", pr:5.4414, uc:37.2855,
+    pagos:[{cuentaId:"cta1", monto:194},{cuentaId:"__debe__", monto:18}]}; };
+  let c = {tipo:"brl", refN:1335, estado:"pendiente", monto:18, parcial:true, ganancia:0.462, usdtValor:3.1657};
+  correr(rosa(), [c]);
+  ok(c.monto===18 && c.ganancia===0.462 && c.usdtValor===3.1657 && c.moneda==="BRL",
+     "editar una remesa con pago partido deja el cobro en 18, no en 212", JSON.stringify(c));
+  c = {tipo:"brl", refN:1335, estado:"pendiente", monto:212, parcial:true, ganancia:5.4414, usdtValor:3.1657};
+  correr(rosa(), [c]);
+  ok(c.monto===18 && c.ganancia===0.462, "y el que ya quedó en 212 vuelve a 18 con volver a guardar", JSON.stringify(c));
+  c = {tipo:"brl", refN:1335, estado:"pendiente", monto:212, ganancia:5.4414};
+  const entera = rosa(); delete entera.pagos;
+  correr(entera, [c]);
+  ok(c.monto===212 && c.ganancia===5.4414, "una remesa pendiente ENTERA sigue cobrando el monto entero");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));

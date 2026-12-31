@@ -7983,3 +7983,21 @@ es el suyo, así que el nombre sale de `S.clientes` (`_impClienteDeCodigo`).
 - **Nombre de verdad que no se parece al suyo** → avisa y nace desmarcada: puede
   ser el código mal tecleado. Un código de dos clientes distintos no se adivina.
 - **No repara lo ya importado**: eso se corrige con ✏️ en Operaciones.
+
+---
+
+## El ✏️ no convierte lo que se debe en la remesa entera (ARREGLO 301)
+
+El 30/12 una clienta pagó 194 de 212 R$ y quedó debiendo 18 (pago partido,
+ARREGLO 44: el cobro nace `parcial` con el monto que se debe). Ella editó la
+remesa con ✏️ y `saveEditRow` escribió en el cobro el monto **entero** (212) y
+la ganancia entera. Abonó 194 creyendo que no se había guardado y la cuenta
+quedó con 194 de más y un lote de reales que no existe.
+
+- **Un cobro `parcial` lleva lo que no entró en ninguna cuenta**: el monto menos
+  las filas pagadas de `row.pagos` (la edición no las toca). Ganancia y USDT en
+  la misma proporción. Un cobro de remesa pendiente entera sigue con el monto
+  entero.
+- **Volver a guardar la remesa con ✏️ repara el cobro** que ya quedó mal.
+- Revisado su export: era el único cobro afectado. A mano: borrar el abono de
+  194 (baja la cuenta y quita su lote) y guardar otra vez la remesa con ✏️.
