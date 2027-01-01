@@ -8065,3 +8065,23 @@ por ruta, ganancia, gastos por categoría, lo que quedó y lo libre, y el dinero
   vuelta de verdad no ganó (antes del 254 sí ganaban).
 - Mismos colores, ancho fijo (600), divs y descarga de la imagen del día
   (`_descargarImagenFija`, `_IMG_DIA_COL`); la versión va dentro.
+
+---
+
+## Las temporadas del flyer, y que cambien solas (ARREGLO 304)
+
+Sus palabras del 31/12: que el flyer cambie con la temporada *"sin que yo en
+cada temporada te lo esté pidiendo"*. Trece filas en `_TEMPORADAS_FLYER`: la
+estructura no se toca, cambian el fondo, la frase en su **cinta** de color con
+una pegatina, y la banda del WhatsApp.
+
+- **Pegatinas troqueladas, no emojis** ("se ven niñes ordinarios"). Viven en
+  `_FLY_STK` con colores literales: van dentro del SVG del fondo, que no ve
+  `:root`. Sus sitios, en `_FLY_PEG_GRANDES` / `_FLY_PEG_CHICAS`.
+- **Semana Santa sin cruz ni símbolos católicos** ("no somos católicos"). Hay
+  guardia.
+- **🗓️ Automático** (`_temporadaPorFecha`): sin nada guardado o con `"auto"`
+  manda la fecha; lo elegido a mano se queda hasta volver a tocar Automático.
+  Carnaval y Semana Santa salen de la Pascua; Madre y Padre, la semana que
+  acaba en su domingo; Fútbol, solo a mano. La guardia fija 2027 y 2028.
+- Rosado, solo el Día de la Madre.
