@@ -3808,7 +3808,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20270101_v389";
+var APP_VERSION = "20270101_v390";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -13296,8 +13296,11 @@ function pagEg(id){pagarEgreso(id);}
 // ── Wrappers para egresos ──
 function setEgEmp(){setEgTipo('empresa');}
 function setEgPer(){setEgTipo('personal');}
-function setTabEmp(){S._egTab='empresa';R();}
-function setTabPer(){S._egTab='personal';R();}
+// ARREGLO 305: Empresa y Personal son una sola pestaña; los dos nombres viejos
+// llevan ahí para que un botón antiguo no deje la pantalla en blanco.
+function setTabGastos(){S._egTab='gastos';R();}
+function setTabEmp(){setTabGastos();}
+function setTabPer(){setTabGastos();}
 function setTabSocio(){S._egTab='socio';R();}
 function setEgSocio(){S._egTab='socio';R();}
 function setTabCompromisos(){S._egTab='compromisos';R();}
@@ -13313,7 +13316,7 @@ function getCompromisosParaMes(mesKey){return(S.compromisos||[]).filter(function
 function getCmpPago(cmp,mesKey){return(cmp.pagos||{})[mesKey]||null;}
 // Los compromisos de la EMPRESA sin pagar en ese mes. Lo leen la lista "Por
 // pagar" de Egresos y la caixinha (ARREGLO 293).
-function _cmpEmpPendientes(mesKey){return getCompromisosParaMes(mesKey).filter(function(c){if(c.tipo!=="empresa")return false;var p=getCmpPago(c,mesKey);return !p||!p.pagado;});}
+function _cmpEmpPendientes(mesKey){return getCompromisosParaMes(mesKey).filter(function(c){if(_cmpTipo(c)!=="empresa")return false;var p=getCmpPago(c,mesKey);return !p||!p.pagado;});}
 function getCmpPendientesMes(mesKey){return getCompromisosParaMes(mesKey).filter(function(c){var p=getCmpPago(c,mesKey);return !p||!p.pagado;}).reduce(function(a,c){return a+(parseFloat(c.usdt)||0);},0);}
 
 function saveCompromiso(){
@@ -13355,14 +13358,17 @@ function pagarCompromiso(cmpId,mesKey){
   if(pago&&pago.pagado){
     if(!confirm("¿Deshacer el pago de "+c.nombre+" en "+mesKeyLabel2(mesKey)+"?"))return;
     if(pago.egresoId){
-      var egOld=(S.egresos||[]).find(function(e){return e.id===pago.egresoId;});
-      if(egOld){
+      // ARREGLO 305: un pago programado de una bolsa del hogar se apunta en los
+      // gastos personales, así que el egreso puede estar en cualquiera de las dos.
+      ["egresos","egresos_personales"].forEach(function(lista){
+        var egOld=(S[lista]||[]).find(function(e){return e.id===pago.egresoId;});
+        if(!egOld) return;
         // Revertir el descuento real que se hizo al pagar (cuenta + lote FIFO)
         if(egOld.cuentaId) ajusteCuentaEgreso(egOld.cuentaId,+(parseFloat(egOld.monto)||0));
         restaurarFIFOEgreso(egOld.mon||"BRL",egOld.monto,egOld.usdt,egOld.cuentaId);
-      }
-      S.egresos=(S.egresos||[]).filter(function(e){return e.id!==pago.egresoId;});
-      _marcarBorradoMerge("egresos",pago.egresoId);
+        S[lista]=(S[lista]||[]).filter(function(e){return e.id!==pago.egresoId;});
+        _marcarBorradoMerge(lista,pago.egresoId);
+      });
     }
     c.pagos[mesKey]={pagado:false,fechaPago:null,egresoId:null};
     saveData();R();return;
@@ -13372,7 +13378,16 @@ function pagarCompromiso(cmpId,mesKey){
   var cuenta=(S.cuentas||[]).find(function(x){return x.id===c.cuentaId;});
   if(!cuenta){alert("La cuenta asignada a este compromiso ya no existe. Edítalo y elige otra.");return;}
   if(cuenta.moneda!==c.moneda){alert("La cuenta asignada (\""+cuenta.nombre+"\") es en "+cuenta.moneda+", pero este compromiso es en "+c.moneda+".\n\nEdítalo y elige una cuenta en "+c.moneda+".");return;}
-  if(!confirm("💰 PAGAR: "+c.nombre+"\n\nSe descontarán "+f2(c.monto)+" "+c.moneda+" de \""+cuenta.nombre+"\"\nSaldo actual: "+f2(cuenta.saldo)+" → quedará: "+f2((parseFloat(cuenta.saldo)||0)-(parseFloat(c.monto)||0))+"\n\n¿Confirmar?"))return;
+  // ARREGLO 305: el de su bolsa manda dónde se apunta, y si se pasa del tope
+  // se dice antes, igual que al registrar un gasto a mano.
+  var _bol=_bolsaDeCmp(cmpId), _tipoCmp=_cmpTipo(c);
+  if(_bol){
+    var _tope=_avisoTope(_bol, mesKey, _montoEnMon({mon:c.moneda,monto:c.monto,usdt:c.usdt}, _bol.mon||"BRL"));
+    if(_tope&&!confirm(_tope)) return;
+  }
+  if(!confirm("💰 PAGAR: "+c.nombre+"\n\nSe descontarán "+f2(c.monto)+" "+c.moneda+" de \""+cuenta.nombre+"\"\nSaldo actual: "+f2(cuenta.saldo)+" → quedará: "+f2((parseFloat(cuenta.saldo)||0)-(parseFloat(c.monto)||0))+
+    (_tipoCmp==="personal"&&!cuenta.esPersonal?"\n\n🏠 Es un gasto del hogar pagado con plata de la empresa: se apunta como ADELANTO DE TU SUELDO.":"")+
+    "\n\n¿Confirmar?"))return;
   var p=mesKey.split("-");
   var dia=String(Math.min(c.diaVence,28)).padStart(2,"0"); // día de vencimiento — se usa solo como referencia del ciclo
   // Preguntar la fecha REAL en la que se pagó (por defecto hoy, pero editable)
@@ -13385,7 +13400,7 @@ function pagarCompromiso(cmpId,mesKey){
   // ARREGLO 3 (30/08/2026): impedir el duplicado en el origen. Si ya existe un
   // egreso de este compromiso para este mismo ciclo, no se crea un segundo.
   var _cicloRef=dia+"/"+p[1]+"/"+String(parseInt(p[0])).slice(-2);
-  var _yaExiste=(S.egresos||[]).filter(function(e){
+  var _yaExiste=(S.egresos||[]).concat(S.egresos_personales||[]).filter(function(e){
     return e && e.fromCompromiso===cmpId && (e.diaVenceCiclo||"")===_cicloRef;
   });
   if(_yaExiste.length){
@@ -13397,10 +13412,15 @@ function pagarCompromiso(cmpId,mesKey){
     saveData();R();return;
   }
   var egId="cmpeg_"+Date.now();
-  S.egresos=S.egresos||[];
   ajusteCuentaEgreso(c.cuentaId,-(parseFloat(c.monto)||0));
   descontarFIFOEgreso(c.moneda,c.monto,c.usdt,c.cuentaId);
-  S.egresos.push({id:egId,d:fechaPagoReal,cat:c.cat,mot:"[Compromiso] "+c.nombre,monto:c.monto,usdt:c.usdt,mon:c.moneda,tipo:c.tipo,pagada:true,locked:false,fromCompromiso:cmpId,cuentaId:c.cuentaId,diaVenceCiclo:dia+"/"+p[1]+"/"+String(parseInt(p[0])).slice(-2)});
+  // ARREGLO 305: un pago del hogar va a los gastos personales. Antes un
+  // compromiso "personal" se guardaba en S.egresos con tipo personal: el
+  // huérfano del ARREGLO 153, que ninguna pantalla contaba.
+  var _egN={id:egId,d:fechaPagoReal,cat:_bol?_bol.nombre:c.cat,mot:"[Compromiso] "+c.nombre,monto:c.monto,usdt:c.usdt,mon:c.moneda,tipo:_tipoCmp,pagada:true,locked:false,fromCompromiso:cmpId,cuentaId:c.cuentaId,diaVenceCiclo:dia+"/"+p[1]+"/"+String(parseInt(p[0])).slice(-2)};
+  if(_bol) _egN.bolsaId=_bol.id;
+  if(_tipoCmp==="personal"){ S.egresos_personales=S.egresos_personales||[]; S.egresos_personales.push(_egN); }
+  else { S.egresos=S.egresos||[]; S.egresos.push(_egN); }
   if(!c.pagos)c.pagos={};
   c.pagos[mesKey]={pagado:true,fechaPago:fechaPagoReal,egresoId:egId};
   saveData();R();
@@ -13650,6 +13670,7 @@ function chgUsdtEg(v){
 }
 function chgMonto(v){
   S.nEg.monto=v;
+  setTimeout(_pintarQuedaBolsaEg,0);   // ARREGLO 305: con el USDT ya recalculado
   var _tm=parseFloat(S.nEg.tasaManual)||0;
   if(_tm>0 && parseFloat(v)>0){        // hay tasa escrita a mano: manda esa
     S.nEg.usdt=Math.round((parseFloat(v)/_tm)*10000)/10000;
@@ -17832,15 +17853,26 @@ function saveEg(){
     if(aut===null){alert("No hay tasas para calcular USDT de "+mon+". Escríbelo manualmente.");return;}
     usdt=aut;
   }
+  // ARREGLO 305: con bolsas, cada gasto dice la suya (o que es de la empresa
+  // sin tope). Sin elegir no se guarda: un gasto sin bolsa no cuenta para
+  // ningún tope y es justo el que se come el presupuesto sin que se vea.
+  var _bol=f.bolsaId?_bolsaPorId(f.bolsaId):null;
+  if(_bolsas().length&&!_bol&&!f._sinBolsa){ alert("Elige la bolsa del gasto."); return; }
+  if(_bol){
+    tipo=_grupoBolsa(_bol)==="hogar"?"personal":"empresa";
+    var _tope=_avisoTope(_bol, String(f.date).slice(0,7), _montoEnMon({mon:mon,monto:f.monto,usdt:usdt},_bol.mon||"BRL"));
+    if(_tope&&!confirm(_tope)) return;
+  }
   // Crear objeto egreso con todos los campos
   var e={
-    id:Date.now(),d:ds(f.date),cat:f.cat,mot:f.mot,
+    id:Date.now(),d:ds(f.date),cat:_bol?_bol.nombre:f.cat,mot:f.mot,
     monto:parseFloat(f.monto),usdt:usdt,
     fija:f.fija,pagada:f.pagada,locked:true,
     mon:mon,tipo:tipo,
     cuentaId:f.cuentaId||"",
     diaPago:f.fija?(parseInt(f.diaPago,10)||parseInt(ds(f.date).split("/")[0],10)||1):null
   };
+  if(_bol) e.bolsaId=_bol.id;
   // Si ya está pagado: descontar de cuenta y de lote FIFO
   if(e.pagada){
     // Descontar de la cuenta bancaria si tiene cuenta seleccionada
@@ -17866,7 +17898,8 @@ function saveEg(){
     S.egresos.push(e);
   }
   logAudit("EGRESO_GUARDAR","Egreso "+tipo+" · "+e.cat+" · "+e.mot+" · $"+f2(e.usdt)+" USDT");
-  S.nEg={date:td(),cat:f.cat,mot:"",monto:"",usdt:"",fija:false,pagada:false,mon:mon,cuentaId:"",diaPago:"",tipo:tipo};
+  S.nEg={date:td(),cat:f.cat,mot:"",monto:"",usdt:"",fija:false,pagada:false,mon:mon,cuentaId:"",diaPago:"",tipo:tipo,bolsaId:"",_sinBolsa:false};
+  S._verFormEg=false;   // ARREGLO 305: cerrado, para ver cómo quedó la bolsa
   saveData();R();
 }
 // ── Pedir compromiso por WhatsApp + adjuntar captura de respaldo ──
@@ -34957,10 +34990,26 @@ function _datosEgresosMes(mes){
   // Por pagar: lo mismo que la pestaña junta en "Por pagar" — los egresos sin
   // pagar y los pagos programados de la empresa que no se han marcado este mes.
   var pend=eg.filter(function(e){ return !e.pagada; }).map(function(e){ return {txt:e.mot, monto:e.monto, mon:e.mon||"BRL", usdt:r2l(e.usdt)}; })
-    .concat(getCompromisosParaMes(mes).filter(function(c){ var p=getCmpPago(c,mes); return c.tipo==="empresa" && !(p&&p.pagado); })
+    .concat(getCompromisosParaMes(mes).filter(function(c){ var p=getCmpPago(c,mes); return _cmpTipo(c)==="empresa" && !(p&&p.pagado); })
       .map(function(c){ return {txt:c.nombre, monto:c.monto, mon:c.moneda||"BRL", usdt:r2l(c.usdt)}; }));
   return {mes:mes, oper:oper, aparte:aparte, totU:sumU(oper), totMon:porMon(oper), cats:catList,
     aparteU:sumU(aparte), bancoU:sumU(pag), pend:pend, pendU:r2l(pend.reduce(function(a,x){ return a+x.usdt; },0))};
+}
+// ARREGLO 305: el hogar en la misma foto, debajo de la empresa. Sus gastos son
+// los de la lista personal del mes, y cada bolsa con su tope y su semáforo, que
+// salen de _gastoBolsas y _estadoBolsa: los mismos de la pantalla.
+function _datosHogarMes(mes){
+  var r2l=function(n){ return Math.round((parseFloat(n)||0)*100)/100; };
+  var dia=function(e){ var p=String(e.d||"").split("/"); return parseInt(p[0],10)||0; };
+  var pag=filterByMes(S.egresos_personales||[],mes).filter(function(e){ return e&&e.pagada; })
+    .sort(function(a,b){ return dia(a)-dia(b) || String(a.id).localeCompare(String(b.id)); });
+  var totMon={}; pag.forEach(function(e){ var k=e.mon||"BRL"; totMon[k]=r2l((totMon[k]||0)+(parseFloat(e.monto)||0)); });
+  var gb=_gastoBolsas(mes);
+  var bolsas=_bolsas().filter(function(b){ return _grupoBolsa(b)==="hogar"&&b.activa!==false; })
+    .sort(function(a,b){ return (a.tipo==="control"?0:1)-(b.tipo==="control"?0:1); })
+    .map(function(b){ return {b:b, st:_estadoBolsa(b,gb.porBolsa[b.id])}; });
+  return {lista:pag, totU:r2l(pag.reduce(function(a,e){ return a+(parseFloat(e.usdt)||0); },0)), totMon:totMon,
+    bolsas:bolsas, sinBolsa:gb.sinBolsa.hogar};
 }
 function _montoMon(v, mon){
   var s=_simMon(mon);
@@ -35020,7 +35069,7 @@ function _htmlImagenEgresos(mes){
       "font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif;color:"+C.tx+"'>"+
     "<div style='background:"+C.tarjeta+";border:1px solid "+C.linea+";border-radius:12px;padding:16px'>"+
       "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px'>"+
-        "<div><div style='font-size:20px;font-weight:800;color:"+C.tx+"'>💸 Egresos de la empresa</div>"+
+        "<div><div style='font-size:20px;font-weight:800;color:"+C.tx+"'>🏢 Egresos de la empresa</div>"+
           "<div style='font-size:14px;color:"+C.tx2+";margin-top:3px'>"+_escAud(titulo)+" · "+d.oper.length+" gasto"+(d.oper.length===1?"":"s")+"</div></div>"+
         "<div style='text-align:right'><div style='font-size:26px;font-weight:900;color:"+C.mal+";white-space:nowrap'>$"+f2(d.totU)+"</div>"+
           "<div style='font-size:11.5px;color:"+C.tx3+"'>gastado en el mes · USDT</div></div>"+
@@ -35037,12 +35086,47 @@ function _htmlImagenEgresos(mes){
         :"<div style='font-size:13px;color:"+C.tx3+";padding:10px 0'>Sin gastos de la empresa este mes.</div>")+
       aparte+pend+
     "</div>"+
+    _htmlImagenHogar(mes, fila, monTxt)+
     // La versión va DENTRO de la imagen (ARREGLO 84).
     "<div style='font-size:11px;color:"+C.tx3+";text-align:right;margin-top:8px'>Centro de Gestión · "+_escAud(APP_VERSION)+" · generada "+hora+"</div>"+
   "</div>";
 }
+function _htmlImagenHogar(mes, fila, monTxt){
+  var C=_IMG_DIA_COL, h=_datosHogarMes(mes);
+  if(!h.lista.length&&!h.bolsas.length) return "";
+  var colSt=function(st){ return st.sePaso?C.mal:(st.ico==="🟡"?C.avi:st.ico==="⏳"?C.tx3:C.ok); };
+  var bolsas=h.bolsas.map(function(x){
+    var s=_simMon(x.b.mon), st=x.st, pct=Math.max(0,Math.min(100,Math.round(st.pct*100)));
+    return "<div style='margin-bottom:9px'>"+
+      "<div style='display:flex;justify-content:space-between;gap:8px;font-size:13px'>"+
+        "<span style='color:"+C.tx+";font-weight:700'>"+st.ico+" "+_escAud(x.b.nombre)+"</span>"+
+        "<span style='white-space:nowrap;color:"+C.tx2+"'><b style='color:"+(st.sePaso?C.mal:C.tx)+"'>"+s+" "+f2(st.gastado)+"</b> de "+s+" "+f2(st.monto)+"</span></div>"+
+      "<div style='display:flex;justify-content:space-between;align-items:center;gap:10px;margin-top:3px'>"+
+        "<div style='flex:1;background:"+C.linea+";border-radius:5px;height:8px;overflow:hidden'><div style='height:100%;background:"+colSt(st)+";width:"+pct+"%'></div></div>"+
+        "<span style='font-size:12px;font-weight:700;color:"+colSt(st)+";white-space:nowrap'>"+_escAud(st.txt)+"</span></div>"+
+    "</div>";
+  }).join("");
+  var sb=h.sinBolsa, cats=Object.keys(sb.cats).sort(function(a,b){ return sb.cats[b]-sb.cats[a]; });
+  return "<div style='background:"+C.tarjeta+";border:1px solid "+C.linea+";border-radius:12px;padding:16px;margin-top:14px'>"+
+    "<div style='display:flex;justify-content:space-between;align-items:flex-start;gap:10px;margin-bottom:14px'>"+
+      "<div><div style='font-size:20px;font-weight:800;color:"+C.tx+"'>🏠 Gastos del hogar</div>"+
+        "<div style='font-size:14px;color:"+C.tx2+";margin-top:3px'>"+h.lista.length+" gasto"+(h.lista.length===1?"":"s")+" · no bajan la utilidad</div></div>"+
+      "<div style='text-align:right'><div style='font-size:26px;font-weight:900;color:"+C.mal+";white-space:nowrap'>$"+f2(h.totU)+"</div>"+
+        "<div style='font-size:11.5px;color:"+C.tx3+"'>gastado en el mes · USDT</div></div>"+
+    "</div>"+
+    (Object.keys(h.totMon).length?
+      "<div style='background:"+C.malSup+";border-radius:8px;padding:9px 12px;margin-bottom:14px'>"+
+        "<div style='font-size:11.5px;color:"+C.tx3+";font-weight:700;text-transform:uppercase'>Lo que salió, en su moneda</div>"+
+        "<div style='font-size:17px;font-weight:800;color:"+C.mal+";margin-top:3px'>"+_escAud(monTxt(h.totMon))+"</div></div>":"")+
+    (bolsas?"<div style='font-size:11.5px;color:"+C.tx3+";font-weight:700;text-transform:uppercase;margin-bottom:8px'>Presupuesto</div>"+bolsas:"")+
+    (cats.length?"<div style='font-size:12px;color:"+C.tx3+";margin:4px 0 10px'>Sin bolsa · <b style='color:"+C.tx2+"'>$"+f2(sb.usdt)+"</b>: "+
+      cats.map(function(c){ return _escAud(c)+" $"+f2(sb.cats[c]); }).join(" · ")+"</div>":"")+
+    (h.lista.length?"<div style='font-size:11.5px;color:"+C.tx3+";font-weight:700;text-transform:uppercase;margin:14px 0 6px'>Gasto por gasto</div>"+
+      h.lista.map(fila).join(""):"")+
+  "</div>";
+}
 function imagenEgresosMes(mes, btn){
-  _descargarImagenFija(_htmlImagenEgresos(mes), "_imgEgCard", _IMG_EG_ANCHO, 3, "Egresos_empresa_"+mes+".png", btn);
+  _descargarImagenFija(_htmlImagenEgresos(mes), "_imgEgCard", _IMG_EG_ANCHO, 3, "Egresos_"+mes+".png", btn);
 }
 // El mes que se fotografía. Egresos enseña solo el mes en curso, pero el día 1
 // lo que se quiere mandar es el mes que acaba de cerrar: por eso el selector
@@ -43627,13 +43711,549 @@ function moverEgresoAPersonal(id){
   saveData(); R();
   alert("\u2705 Movido a Gastos personales. Ning\u00fan saldo se toc\u00f3.");
 }
+// ══════════════════════════════════════════════════════════════════════
+// ARREGLO 305 · Presupuesto: cada gasto en su BOLSA, con su tope del mes
+// ══════════════════════════════════════════════════════════════════════
+// Sus palabras del 31/12: "me estoy excediendo en gastos. No sé con cuánto
+// puedo gastar, no sé hasta cuánto es mi límite, y prácticamente a veces me
+// como hasta la ganancia de la empresa". Y: "no quiero anotar dos veces".
+//
+// Una BOLSA es una categoría de gasto con su tope del mes, su moneda y su
+// grupo (🏢 empresa / 🏠 hogar). No es una lista nueva de gastos: lo gastado
+// SALE de los egresos que ya registra, y cada egreso dice su bolsa
+// (bolsaId, y su nombre en cat, para que Cierre, PDF e imagen lo lean igual).
+// Así no se anota nada dos veces y cada mes empieza de cero solo: filterByMes.
+//
+// - El grupo decide la LISTA: empresa → S.egresos (baja la utilidad), hogar →
+//   S.egresos_personales (no la baja; pagado con plata de la empresa es un
+//   adelanto de su sueldo, ARREGLO 284). Una bolsa solo cuenta los egresos de
+//   su propia lista: un gasto de la empresa no puede llenar una bolsa del hogar
+//   mientras sigue bajando la utilidad, o la pantalla diría dos cosas.
+// - Vive en S.config.bolsas, UNA clave (como tarifaBancoVES, ARREGLO 238):
+//   viaja entera y no hay que tocar las cuatro listas del servidor.
+// - Un fijo con pago programado lleva sus compromisos en b.cmps, y pagarlo
+//   desde la fila de la bolsa apunta el egreso en la bolsa y en su lista.
+// - Lo de la empresa NO cambia: la utilidad, el sueldo y el Cierre se calculan
+//   igual. Lo único que mueve números es decidir que algo es del hogar, y eso
+//   lo decide ella (el grupo de la bolsa, o el botón de diciembre).
+var _BOLSAS_INICIALES=[
+  {nombre:"Comer en la calle", grupo:"hogar",   tipo:"control", mon:"BRL", monto:200},
+  {nombre:"Salidas",           grupo:"hogar",   tipo:"control", mon:"BRL", monto:60},
+  {nombre:"Cuidado personal",  grupo:"hogar",   tipo:"control", mon:"BRL", monto:80},
+  {nombre:"Regalos y familia", grupo:"hogar",   tipo:"control", mon:"BRL", monto:80},
+  {nombre:"Imprevistos",       grupo:"hogar",   tipo:"control", mon:"BRL", monto:100},
+  {nombre:"Internet",          grupo:"hogar",   tipo:"fijo",    mon:"BRL", monto:150, busca:/INTERNET/},
+  {nombre:"Teléfono Julio",    grupo:"hogar",   tipo:"fijo",    mon:"BRL", monto:30},
+  {nombre:"Cuota Cashea del teléfono", grupo:"hogar", tipo:"fijo", mon:"VES", monto:75232, activa:false},
+  {nombre:"Recarga Movistar",  grupo:"hogar",   tipo:"fijo",    mon:"VES", monto:6500},
+  {nombre:"Contador",          grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:400, busca:/CONTADOR/},
+  {nombre:"Claude con IOF",    grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:208, busca:/CLAUDE/},
+  {nombre:"VPN Nord",          grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:69,  busca:/VPN|NORD/},
+  {nombre:"TikTok",            grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:60,  busca:/TIK ?TOK/},
+  {nombre:"Railway",           grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:55,  busca:/RAILWAY/},
+  {nombre:"Teléfono de rentas",grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:47},
+  {nombre:"Google One",        grupo:"empresa", tipo:"fijo",    mon:"BRL", monto:30,  busca:/GOOGLE/},
+  {nombre:"Mantenimiento del banco", grupo:"empresa", tipo:"fijo", mon:"VES", monto:648},
+  {nombre:"Comisiones del banco",    grupo:"empresa", tipo:"fijo", mon:"VES", monto:3000}
+];
+// Las categorías de diciembre que en realidad son del hogar (sus gastos y los
+// de Julio). Solo las lee el botón de una vez, _htmlPasarAHogar.
+var _CATS_QUE_SON_HOGAR=["GASTOS JULIO","GASTOS JHOSELIN","GASTO JHOSELIN"];
+
+function _bolsas(){ return (S.config&&Array.isArray(S.config.bolsas))?S.config.bolsas:[]; }
+function _bolsaPorId(id){ return _bolsas().find(function(b){ return b&&String(b.id)===String(id); })||null; }
+function _grupoBolsa(b){ return b&&b.grupo==="hogar"?"hogar":"empresa"; }
+function _normCat(t){ return String(t||"").trim().toUpperCase(); }
+function _bolsaDeCmp(cmpId){
+  return _bolsas().find(function(b){ return (b.cmps||[]).indexOf(String(cmpId))>=0; })||null;
+}
+// El tipo con el que se apunta un pago programado: el de su bolsa si tiene una,
+// si no el suyo de siempre. Lo leen el pago, Egresos y la caixinha (ARREGLO 293):
+// Internet en una bolsa del hogar no puede seguir contando como pendiente de la
+// empresa.
+function _cmpTipo(c){
+  var b=c&&_bolsaDeCmp(c.id);
+  return b ? (_grupoBolsa(b)==="hogar"?"personal":"empresa") : (c&&c.tipo);
+}
+// A qué bolsa va un egreso. Primero su bolsaId; si no lleva (lo de antes, o un
+// pago programado que se pagó antes de tener bolsa), su pago programado o el
+// nombre de su categoría. Una bolsa borrada deja el gasto "sin bolsa".
+function _bolsaDeEgreso(e){
+  if(!e) return null;
+  if(e.bolsaId) return _bolsaPorId(e.bolsaId);
+  var b=e.fromCompromiso?_bolsaDeCmp(e.fromCompromiso):null;
+  if(b) return b;
+  var n=_normCat(e.cat);
+  return n?(_bolsas().find(function(x){ return _normCat(x.nombre)===n; })||null):null;
+}
+// Un gasto en la moneda de la bolsa. La suya si coincide; si no, su USDT
+// pasado con getRateToUsdt (unidades por USDT: se MULTIPLICA para volver a la
+// moneda). Sin tasa devuelve null y quien lo suma marca "parcial".
+function _montoEnMon(e, mon){
+  var em=e.mon||"BRL";
+  if(em===mon) return parseFloat(e.monto)||0;
+  var u=parseFloat(e.usdt);
+  if(isNaN(u)) return null;
+  if(mon==="USDT") return u;
+  var r=getRateToUsdt(mon);
+  return r?u*r:null;
+}
+// Lo gastado del mes, bolsa por bolsa, y lo que no tiene bolsa. UN recorrido,
+// que leen la pantalla, el aviso al guardar y la imagen del mes.
+function _gastoBolsas(mk){
+  var out={porBolsa:{}, sinBolsa:{empresa:{usdt:0,cats:{}}, hogar:{usdt:0,cats:{}}}};
+  _bolsas().forEach(function(b){ out.porBolsa[b.id]={gastado:0,n:0,parcial:false}; });
+  var recorrer=function(lista, grupo){
+    filterByMes(lista||[],mk).forEach(function(e){
+      if(!e||!e.pagada) return;
+      if(grupo==="empresa"&&e.tipo!=="empresa") return;
+      if(e.fromArticulo||e.esAjuste) return;          // no son gasto del mes (_egOperativos)
+      var b=_bolsaDeEgreso(e);
+      if(b&&_grupoBolsa(b)===grupo&&out.porBolsa[b.id]){
+        var g=out.porBolsa[b.id], v=_montoEnMon(e,b.mon||"BRL");
+        if(v===null) g.parcial=true; else g.gastado+=v;
+        g.n++;
+        return;
+      }
+      var s=out.sinBolsa[grupo], c=e.cat||"OTROS", u=parseFloat(e.usdt)||0;
+      s.usdt+=u; s.cats[c]=(s.cats[c]||0)+u;
+    });
+  };
+  recorrer(S.egresos,"empresa");
+  recorrer(S.egresos_personales,"hogar");
+  Object.keys(out.porBolsa).forEach(function(k){ out.porBolsa[k].gastado=Math.round(out.porBolsa[k].gastado*100)/100; });
+  ["empresa","hogar"].forEach(function(gr){ out.sinBolsa[gr].usdt=Math.round(out.sinBolsa[gr].usdt*100)/100; });
+  return out;
+}
+// Lo que un fijo puede pasarse sin que sea "se pasó": el cambio del día y el
+// IOF mueven unos reales cada mes (Claude 208,02 contra 208).
+function _holguraFijo(b){ return b.tipo==="fijo" ? Math.max(1,(parseFloat(b.monto)||0)*0.02) : 0.005; }
+// El semáforo, en UN sitio: lo leen la fila, la imagen y el aviso al guardar.
+function _estadoBolsa(b, g){
+  var monto=parseFloat(b.monto)||0, gas=(g&&g.gastado)||0;
+  var queda=Math.round((monto-gas)*100)/100, pct=monto>0?gas/monto:(gas>0?9:0);
+  var sePaso=gas>monto+_holguraFijo(b);
+  var e={gastado:gas, monto:monto, queda:queda, pct:pct, sePaso:sePaso, parcial:!!(g&&g.parcial)};
+  if(sePaso){ e.ico="🔴"; e.col="var(--mal)"; e.txt="te pasaste "+_simMon(b.mon)+" "+f2(gas-monto); }
+  else if(b.tipo==="fijo"){
+    if(gas>0.005){ e.ico="✅"; e.col="var(--ok)"; e.txt="pagado"; }
+    else { e.ico="⏳"; e.col="var(--tx3)"; e.txt="por pagar"; }
+  } else if(pct>=0.8){ e.ico="🟡"; e.col="var(--avi-tx)"; e.txt="quedan "+_simMon(b.mon)+" "+f2(Math.max(0,queda)); }
+  else { e.ico="🟢"; e.col="var(--ok)"; e.txt="quedan "+_simMon(b.mon)+" "+f2(queda); }
+  return e;
+}
+// El número grande: lo que queda este mes en las bolsas CONTROLABLES del hogar,
+// por moneda (sumar reales con bolívares da un número que no existe).
+function _resumenPresupuesto(mk, gb){
+  gb=gb||_gastoBolsas(mk);
+  var porMon={};
+  _bolsas().forEach(function(b){
+    if(b.activa===false||b.tipo!=="control"||_grupoBolsa(b)!=="hogar") return;
+    var m=b.mon||"BRL", g=gb.porBolsa[b.id]||{gastado:0};
+    var x=porMon[m]=porMon[m]||{mon:m,monto:0,gastado:0,parcial:false};
+    x.monto+=parseFloat(b.monto)||0; x.gastado+=g.gastado; if(g.parcial) x.parcial=true;
+  });
+  var lista=Object.keys(porMon).map(function(m){
+    var x=porMon[m]; x.monto=Math.round(x.monto*100)/100; x.gastado=Math.round(x.gastado*100)/100;
+    x.queda=Math.round((x.monto-x.gastado)*100)/100; return x;
+  }).sort(function(a,b){ return a.mon==="BRL"?-1:b.mon==="BRL"?1:a.mon.localeCompare(b.mon); });
+  var hoy=new Date(), mkHoy=hoy.getFullYear()+"-"+String(hoy.getMonth()+1).padStart(2,"0");
+  var dias=null;
+  if(mk===mkHoy){ var ult=new Date(hoy.getFullYear(),hoy.getMonth()+1,0).getDate(); dias=ult-hoy.getDate()+1; }
+  return {lista:lista, dias:dias};
+}
+// El aviso antes de guardar: null si cabe; si no, el texto con lo que queda,
+// lo que cuesta este gasto y cuánto se pasaría. `extra` va en la moneda de la
+// bolsa.
+function _avisoTope(b, mk, extra){
+  if(!b||b.activa===false||extra===null||isNaN(extra)) return null;
+  var g=(_gastoBolsas(mk).porBolsa[b.id]||{gastado:0}).gastado, monto=parseFloat(b.monto)||0;
+  if(g+extra<=monto+_holguraFijo(b)) return null;
+  var s=_simMon(b.mon), queda=monto-g;
+  return "⚠️ "+b.nombre+"\n\n"+
+    (queda>0.005?"Te quedan "+s+" "+f2(queda)+" este mes y este gasto es "+s+" "+f2(extra)+".":
+                 "Ya gastaste "+s+" "+f2(g)+" de "+s+" "+f2(monto)+" este mes y este gasto es "+s+" "+f2(extra)+".")+
+    "\nTe pasarías "+s+" "+f2(g+extra-monto)+".\n\n¿Guardar igual?";
+}
+// La línea de debajo de la bolsa en el formulario. Se refresca al teclear el
+// monto por su id, sin R() (ARREGLO 32): así se ve ANTES de guardar.
+function _htmlQuedaBolsaEg(){
+  var f=S.nEg||{}, b=f.bolsaId?_bolsaPorId(f.bolsaId):null;
+  if(!b) return "";
+  var mk=(f.date||td()).slice(0,7);
+  var st=_estadoBolsa(b,_gastoBolsas(mk).porBolsa[b.id]);
+  var s=_simMon(b.mon), m=parseFloat(f.monto);
+  var extra=(m>0)?_montoEnMon({mon:f.mon||"BRL",monto:m,usdt:f.usdt},b.mon||"BRL"):null;
+  var txt=b.activa===false?"⏸ Esta bolsa está pausada: no tiene tope este mes.":
+    st.ico+" "+_escAud(b.nombre)+": gastaste "+s+" "+f2(st.gastado)+" de "+s+" "+f2(st.monto)+
+    (b.tipo==="control"?" · quedan "+s+" "+f2(Math.max(0,st.queda)):"");
+  var col="var(--tx3)";
+  if(b.activa!==false&&extra!==null&&extra>0){
+    var tras=st.queda-extra;
+    if(st.gastado+extra>st.monto+_holguraFijo(b)){ txt+="<br><b>Con este gasto te pasarías "+s+" "+f2(-tras)+".</b>"; col="var(--mal)"; }
+    else if(b.tipo==="control") txt+="<br>Con este gasto te quedarían "+s+" "+f2(tras)+".";
+  }
+  var _progr=(b.cmps||[]).map(function(id){ return (S.compromisos||[]).find(function(c){ return String(c.id)===String(id); }); })
+    .filter(function(c){ if(!c||!c.activo) return false; var pg=getCmpPago(c,mk); return !(pg&&pg.pagado); });
+  if(_progr.length) txt+="<br>📅 Tiene pago programado ("+_progr.map(function(c){ return _escAud(c.nombre); }).join(", ")+"): págalo con 💳 Pagar en su fila, o se apuntaría dos veces.";
+  return "<div style='font-size:11.5px;color:"+col+";line-height:1.5'>"+txt+"</div>";
+}
+function _pintarQuedaBolsaEg(){
+  var el=document.getElementById("eg-bolsa-queda");
+  if(el) el.innerHTML=_htmlQuedaBolsaEg();
+}
+// Elegir la bolsa decide la lista (empresa/hogar), la categoría y la moneda.
+// Aquí sí se repinta: es un <select> que ya soltó el dedo, y lo que cambia
+// (los avisos de cuenta del hogar, el botón) está en el mismo formulario.
+function elegirBolsaEg(v){
+  var f=S.nEg;
+  f.bolsaId=""; f._sinBolsa=false;
+  if(v.indexOf("b:")===0){
+    var b=_bolsaPorId(v.slice(2));
+    if(b){
+      f.bolsaId=b.id; f.cat=b.nombre; f.tipo=_grupoBolsa(b)==="hogar"?"personal":"empresa";
+      if(b.mon&&b.mon!==(f.mon||"BRL")){ f.mon=b.mon; f.cuentaId=""; f.usdt=""; f.tasaManual=""; }
+    }
+  } else if(v.indexOf("c:")===0){
+    f.cat=v.slice(2); f.tipo="empresa"; f._sinBolsa=true;
+  }
+  R();
+}
+function _htmlSelectBolsaEg(){
+  var f=S.nEg||{}, bs=_bolsas().filter(function(b){ return b.activa!==false||String(b.id)===String(f.bolsaId); });
+  var op=function(val,txt,sel){ return "<option value='"+_escAud(val)+"'"+(sel?" selected":"")+">"+_escAud(txt)+"</option>"; };
+  var grupo=function(gr,tit){
+    var l=bs.filter(function(b){ return _grupoBolsa(b)===gr; })
+      .sort(function(a,b){ return (a.tipo==="control"?0:1)-(b.tipo==="control"?0:1); });
+    if(!l.length) return "";
+    return "<optgroup label='"+tit+"'>"+l.map(function(b){
+      return op("b:"+b.id, b.nombre+" ("+(b.tipo==="control"?"controlable":"fijo")+")", String(f.bolsaId)===String(b.id));
+    }).join("")+"</optgroup>";
+  };
+  var nombres={}; bs.forEach(function(b){ nombres[_normCat(b.nombre)]=1; });
+  var hogar={}; _CATS_QUE_SON_HOGAR.forEach(function(c){ hogar[c]=1; });
+  var sinTope=getCatsEmpresa().filter(function(c){ return !nombres[_normCat(c)]&&!hogar[_normCat(c)]; });
+  return "<select onchange='elegirBolsaEg(this.value)'>"+
+    op("","— elige la bolsa —",!f.bolsaId&&!f._sinBolsa)+
+    grupo("hogar","🏠 Hogar")+grupo("empresa","🏢 Empresa")+
+    (sinTope.length?"<optgroup label='🏢 Empresa · sin tope'>"+sinTope.map(function(c){
+      return op("c:"+c, c, !!f._sinBolsa&&f.cat===c); }).join("")+"</optgroup>":"")+
+  "</select>";
+}
+
+// ── La fila de una bolsa ─────────────────────────────────────────────────
+function _htmlFilaBolsa(b, g, mk){
+  var st=_estadoBolsa(b,g), s=_simMon(b.mon);
+  var ancho=Math.max(0,Math.min(100,Math.round(st.pct*100)));
+  var barCol=st.sePaso?"var(--mal)":(b.tipo==="control"&&st.pct>=0.8)?"var(--am2-h)":"var(--ok)";
+  // Los pagos programados de un fijo que faltan este mes: su botón va aquí y
+  // no en "Por pagar", o saldría dos veces.
+  var pend=(b.cmps||[]).map(function(id){ return (S.compromisos||[]).find(function(c){ return String(c.id)===String(id); }); })
+    .filter(function(c){
+      if(!c||!getCompromisosParaMes(mk).some(function(x){ return x.id===c.id; })) return false;
+      var p=getCmpPago(c,mk); return !(p&&p.pagado);
+    });
+  // Si la bolsa ya está pagada (el gasto se registró a mano), pagar el programado
+  // lo apuntaría dos veces: se ofrece marcarlo como pagado, sin mover dinero.
+  var _lleno=st.ico==="✅"||st.sePaso;
+  var botones=_lleno?pend.map(function(c){
+    return "<button onclick='_marcarCmpPagado(\""+_jsAttr(String(c.id))+"\",\""+mk+"\")' style='background:var(--sup);color:var(--ok);border:1.5px dashed var(--ok);padding:5px 9px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap'>✓ "+_escAud(c.nombre)+" ya pagado</button>";
+  }).join(" "):pend.map(function(c){
+    return "<button onclick='pagarCompromiso(\""+_jsAttr(String(c.id))+"\",\""+mk+"\")' style='background:var(--ok);color:var(--sobre-color);border:none;padding:5px 9px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer;font-family:inherit;white-space:nowrap'>💳 Pagar"+(pend.length>1?" "+_escAud(c.nombre):"")+"</button>";
+  }).join(" ");
+  return "<div style='padding:9px 0;border-bottom:1px solid var(--ln2d)'>"+
+    "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px'>"+
+      "<div style='min-width:0;font-size:13px;font-weight:700;color:var(--tx)'>"+st.ico+" "+_escAud(b.nombre)+
+        " <button onclick='registrarEnBolsa(\""+_jsAttr(String(b.id))+"\")' title='Registrar un gasto en esta bolsa' style='background:var(--sup2f);border:1px solid var(--ln);color:var(--tx2);border-radius:6px;padding:1px 7px;font-size:12px;font-weight:800;cursor:pointer;margin-left:4px'>＋</button></div>"+
+      "<div style='font-size:12.5px;white-space:nowrap;color:var(--tx2)'><b style='color:"+(st.sePaso?"var(--mal)":"var(--tx)")+"'>"+s+" "+f2(st.gastado)+"</b> de "+s+" "+f2(st.monto)+"</div>"+
+    "</div>"+
+    "<div style='display:flex;align-items:center;gap:8px;margin-top:5px'>"+
+      "<div style='flex:1;background:var(--sup2g);border-radius:20px;height:7px;overflow:hidden'><div style='height:100%;border-radius:20px;background:"+barCol+";width:"+ancho+"%'></div></div>"+
+      "<div style='font-size:11.5px;font-weight:700;color:"+st.col+";white-space:nowrap'>"+st.txt+(st.parcial?" · parcial":"")+"</div>"+
+    "</div>"+
+    (botones?"<div style='display:flex;gap:6px;flex-wrap:wrap;margin-top:6px;justify-content:flex-end'>"+botones+"</div>":"")+
+  "</div>";
+}
+// El gasto del fijo ya se registró a mano: se marca el pago programado del mes
+// como pagado SIN crear otro egreso ni mover la cuenta. ↩ Deshacer lo desmarca
+// (no hay egreso que borrar).
+function _marcarCmpPagado(cmpId, mk){
+  var c=(S.compromisos||[]).find(function(x){ return String(x.id)===String(cmpId); });
+  if(!c) return;
+  if(!confirm("¿Ya pagaste "+c.nombre+" de "+mesKeyLabel2(mk)+" y lo registraste a mano?\n\nSe marca como pagado sin volver a descontar nada.")) return;
+  c.pagos=c.pagos||{};
+  c.pagos[mk]={pagado:true,fechaPago:ds(td()),egresoId:null};
+  c._mod=Date.now();
+  saveData(); R();
+}
+// Un grupo entero: sus bolsas activas (controlables primero), las pausadas
+// nombradas en una línea, y lo que se gastó sin bolsa — dicho, no escondido.
+function _htmlGrupoBolsas(grupo, mk, gb){
+  var todas=_bolsas().filter(function(b){ return _grupoBolsa(b)===grupo; });
+  var act=todas.filter(function(b){ return b.activa!==false; })
+    .sort(function(a,b){ return (a.tipo==="control"?0:1)-(b.tipo==="control"?0:1); });
+  var pau=todas.filter(function(b){ return b.activa===false; });
+  var sb=gb.sinBolsa[grupo], cats=Object.keys(sb.cats).sort(function(a,b){ return sb.cats[b]-sb.cats[a]; });
+  if(!act.length&&!pau.length&&!cats.length) return "";
+  return (act.length?act.map(function(b){ return _htmlFilaBolsa(b,gb.porBolsa[b.id],mk); }).join(""):"")+
+    (pau.length?"<div style='font-size:11px;color:var(--tx4);margin-top:6px'>⏸ Pausada"+(pau.length===1?"":"s")+": "+pau.map(function(b){ return _escAud(b.nombre); }).join(", ")+"</div>":"")+
+    (cats.length?"<div style='font-size:11.5px;color:var(--tx3);margin-top:8px;line-height:1.6'>Sin bolsa este mes · <b>$"+f2(sb.usdt)+"</b>: "+
+      cats.map(function(c){ return _escAud(c)+" $"+f2(sb.cats[c]); }).join(" · ")+"</div>":"");
+}
+// El número grande, arriba de todo.
+function _htmlCabPresupuesto(mk, gb){
+  var r=_resumenPresupuesto(mk,gb);
+  if(!r.lista.length) return "";
+  var p=r.lista[0], s=_simMon(p.mon), neg=p.queda<0;
+  var otras=r.lista.slice(1).map(function(x){
+    return _simMon(x.mon)+" "+f2(x.queda)+" de "+_simMon(x.mon)+" "+f2(x.monto);
+  }).join(" · ");
+  return "<div style='background:"+(neg?"var(--rj6-j)":"var(--vd6-b)")+";border:2px solid "+(neg?"var(--mal)":"var(--vd5)")+";border-radius:14px;padding:14px;margin-bottom:14px;text-align:center'>"+
+    "<div style='font-size:11px;font-weight:800;color:var(--tx3);text-transform:uppercase;letter-spacing:.4px'>🏠 Te queda para gastar este mes</div>"+
+    "<div style='font-size:30px;font-weight:900;color:"+(neg?"var(--mal)":"var(--ok)")+";margin:4px 0'>"+(neg?"−":"")+s+" "+f2(Math.abs(p.queda))+"</div>"+
+    "<div style='font-size:12px;color:var(--tx2)'>"+(neg?"te pasaste":"de")+" "+s+" "+f2(p.monto)+" en gastos controlables · gastaste "+s+" "+f2(p.gastado)+(p.parcial?" (parcial: falta una tasa)":"")+"</div>"+
+    (r.dias&&!neg&&p.queda>0?"<div style='font-size:12px;color:var(--tx3);margin-top:3px'>Faltan "+r.dias+" día"+(r.dias===1?"":"s")+": unos "+s+" "+f2(p.queda/r.dias)+" por día</div>":"")+
+    (otras?"<div style='font-size:11.5px;color:var(--tx3);margin-top:3px'>"+_escAud(otras)+"</div>":"")+
+  "</div>";
+}
+// Cuando todavía no hay bolsas: una tarjeta con la lista que ella dio, y un botón.
+function _htmlArmarPresupuesto(){
+  if(_bolsas().length) return "";
+  return "<div style='background:var(--az6-d);border:1.5px solid var(--az5-k);border-radius:12px;padding:13px;margin-bottom:14px'>"+
+    "<div style='font-size:13px;font-weight:800;color:var(--tit);margin-bottom:6px'>📋 Presupuesto del mes</div>"+
+    "<div style='font-size:12px;color:var(--tx2);line-height:1.55;margin-bottom:10px'>Crea tus bolsas de enero con sus topes (hogar: comer en la calle, salidas, cuidado personal, regalos, imprevistos y los fijos; empresa: contador, Claude, VPN, TikTok, Railway, teléfono de rentas, Google One y el banco). Después las puedes editar, pausar o crear otras.</div>"+
+    "<button onclick='armarPresupuesto()' style='width:100%;padding:11px;border:none;border-radius:9px;background:var(--tit);color:var(--sobre-color);font-size:13px;font-weight:800;cursor:pointer;font-family:inherit'>📋 Crear mis bolsas</button>"+
+  "</div>";
+}
+function armarPresupuesto(){
+  if(_bolsas().length){ alert("Ya tienes bolsas. Edítalas desde ⚙️ Bolsas."); return; }
+  var cmps=(S.compromisos||[]).filter(function(c){ return c&&c.activo; });
+  var usados={}, nuevas=[], enlaces=[];
+  var t0=Date.now();
+  _BOLSAS_INICIALES.forEach(function(x,i){
+    var b={id:"bol_"+t0.toString(36)+"_"+i, nombre:x.nombre, grupo:x.grupo, tipo:x.tipo, mon:x.mon, monto:x.monto, activa:x.activa!==false, cmps:[]};
+    if(x.busca) cmps.forEach(function(c){
+      if(usados[c.id]||!x.busca.test(_normCat(c.nombre))) return;
+      usados[c.id]=1; b.cmps.push(String(c.id)); enlaces.push(c.nombre+" → "+x.nombre);
+    });
+    nuevas.push(b);
+  });
+  var aHogar=nuevas.filter(function(b){ return b.grupo==="hogar"&&b.cmps.length; }).map(function(b){ return b.nombre; });
+  if(!confirm("Se crean "+nuevas.length+" bolsas (9 del hogar y 9 de la empresa).\n\n"+
+    (enlaces.length?"Pagos programados que pasan a su bolsa:\n· "+enlaces.join("\n· ")+"\n\n":"")+
+    (aHogar.length?"Ojo: "+aHogar.join(" y ")+" pasa"+(aHogar.length===1?"":"n")+" al HOGAR. Desde que lo pagues en su bolsa deja de bajar la utilidad de la empresa.\n\n":"")+
+    "La Cuota Cashea queda pausada: la activas cuando toque.\n\nNo mueve ningún saldo ni ningún gasto ya registrado. ¿Crear?")) return;
+  S.config=S.config||{};
+  S.config.bolsas=nuevas;
+  logAudit("PRESUPUESTO_CREAR", nuevas.length+" bolsas");
+  saveData(); R();
+}
+// ── Editar bolsas ─────────────────────────────────────────────────────────
+// Plegable por id, sin R() (ARREGLO 32); lo abierto vive en S (ARREGLO 165).
+function _verEditorBolsas(){
+  S._verBolsasEd=!S._verBolsasEd;
+  var el=document.getElementById("bolsas-ed"), bt=document.getElementById("bolsas-ed-bt");
+  if(el) el.style.display=S._verBolsasEd?"block":"none";
+  if(bt) bt.textContent=S._verBolsasEd?"⚙️ Bolsas ▴":"⚙️ Bolsas: crear, editar, pausar ▾";
+}
+function editarBolsa(id){
+  var b=id?_bolsaPorId(id):null;
+  S.nBolsa=b?JSON.parse(JSON.stringify(b)):{id:"",nombre:"",grupo:"hogar",tipo:"control",mon:"BRL",monto:"",activa:true,cmps:[]};
+  S._verBolsasEd=true; R();
+  setTimeout(function(){ var el=document.getElementById("bolsa-form"); if(el&&el.scrollIntoView) el.scrollIntoView({block:"center"}); },30);
+}
+function _setBolsaCmp(id, on){
+  var d=S.nBolsa; if(!d) return;
+  d.cmps=(d.cmps||[]).filter(function(x){ return x!==String(id); });
+  if(on) d.cmps.push(String(id));
+}
+function guardarBolsa(){
+  var d=S.nBolsa; if(!d) return;
+  var nombre=String(d.nombre||"").trim();
+  if(!nombre){ alert("Ponle nombre a la bolsa."); return; }
+  var monto=parseFloat(d.monto);
+  if(isNaN(monto)||monto<0){ alert("Escribe el tope del mes (puede ser 0)."); return; }
+  var bs=_bolsas().slice();
+  if(bs.some(function(b){ return String(b.id)!==String(d.id)&&_normCat(b.nombre)===_normCat(nombre); })){ alert("Ya hay una bolsa que se llama "+nombre+"."); return; }
+  var cmps=(d.tipo==="fijo")?(d.cmps||[]):[];
+  // Un pago programado va en UNA bolsa: si estaba en otra, sale de allí.
+  bs=bs.map(function(b){
+    if(String(b.id)===String(d.id)||!(b.cmps||[]).length) return b;
+    var c=b.cmps.filter(function(x){ return cmps.indexOf(x)<0; });
+    return c.length===b.cmps.length?b:Object.assign({},b,{cmps:c});
+  });
+  var nueva={id:d.id||("bol_"+Date.now().toString(36)), nombre:nombre, grupo:d.grupo==="empresa"?"empresa":"hogar",
+    tipo:d.tipo==="fijo"?"fijo":"control", mon:d.mon||"BRL", monto:Math.round(monto*100)/100, activa:d.activa!==false, cmps:cmps};
+  var i=bs.findIndex(function(b){ return String(b.id)===String(nueva.id); });
+  if(i>=0) bs[i]=nueva; else bs.push(nueva);
+  S.config.bolsas=bs;
+  S.nBolsa=null;
+  saveData(); R();
+}
+function pausarBolsa(id){
+  var bs=_bolsas().map(function(b){ return String(b.id)===String(id)?Object.assign({},b,{activa:b.activa===false}):b; });
+  S.config.bolsas=bs; saveData(); R();
+}
+function borrarBolsa(id){
+  var b=_bolsaPorId(id); if(!b) return;
+  if(!confirm("¿Borrar la bolsa "+b.nombre+"?\n\nLos gastos que ya tiene no se borran: pasan a \"sin bolsa\". Si solo no toca este mes, mejor páusala (⏸).")) return;
+  S.config.bolsas=_bolsas().filter(function(x){ return String(x.id)!==String(id); });
+  saveData(); R();
+}
+function _htmlEditorBolsas(){
+  var bs=_bolsas();
+  if(!bs.length) return "";
+  var d=S.nBolsa, ab=!!S._verBolsasEd;
+  var fila=function(b){
+    return "<div style='display:flex;align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--ln2d)'>"+
+      "<div style='flex:1;min-width:0'><div style='font-size:12.5px;font-weight:700;color:"+(b.activa===false?"var(--tx4)":"var(--tx)")+"'>"+(b.activa===false?"⏸ ":"")+_escAud(b.nombre)+"</div>"+
+        "<div style='font-size:11px;color:var(--tx3)'>"+(_grupoBolsa(b)==="hogar"?"🏠 hogar":"🏢 empresa")+" · "+(b.tipo==="control"?"controlable":"fijo")+" · "+_simMon(b.mon)+" "+f2(b.monto)+
+          ((b.cmps||[]).length?" · 📅 "+b.cmps.length+" pago"+(b.cmps.length===1?"":"s")+" programado"+(b.cmps.length===1?"":"s"):"")+"</div></div>"+
+      "<button onclick='editarBolsa(\""+_jsAttr(String(b.id))+"\")' style='padding:5px 8px;border:1px solid var(--ln);border-radius:7px;background:var(--sup);cursor:pointer;font-size:11px'>✏️</button>"+
+      "<button onclick='pausarBolsa(\""+_jsAttr(String(b.id))+"\")' title='"+(b.activa===false?"Activar":"Pausar")+"' style='padding:5px 8px;border:1px solid var(--ln);border-radius:7px;background:var(--sup);cursor:pointer;font-size:11px'>"+(b.activa===false?"▶️":"⏸️")+"</button>"+
+      "<button onclick='borrarBolsa(\""+_jsAttr(String(b.id))+"\")' style='padding:5px 8px;border:1px solid var(--rj6-d);border-radius:7px;background:var(--sup);cursor:pointer;font-size:11px'>🗑</button>"+
+    "</div>";
+  };
+  var sel=function(campo,opts){
+    return "<select onchange='S.nBolsa."+campo+"=this.value"+(campo==="tipo"?";R()":"")+"'>"+opts.map(function(o){
+      return "<option value='"+o[0]+"'"+((d[campo]||"")===o[0]?" selected":"")+">"+o[1]+"</option>"; }).join("")+"</select>";
+  };
+  var form=d?
+    "<div id='bolsa-form' style='background:var(--sup);border:1.5px solid var(--tit);border-radius:12px;padding:12px;margin-top:10px'>"+
+      "<div style='font-size:12px;font-weight:800;color:var(--tit);margin-bottom:8px'>"+(d.id?"✏️ Editar bolsa":"➕ Nueva bolsa")+"</div>"+
+      "<div class='fl' style='margin-bottom:8px'><label>Nombre</label><input type='text' data-sin-mayusculas='1' value='"+_escAud(d.nombre||"")+"' oninput='S.nBolsa.nombre=this.value'></div>"+
+      "<div class='f2'><div class='fl'><label>Grupo</label>"+sel("grupo",[["hogar","🏠 Hogar"],["empresa","🏢 Empresa"]])+"</div>"+
+        "<div class='fl'><label>Tipo</label>"+sel("tipo",[["control","Controlable"],["fijo","Fijo"]])+"</div></div>"+
+      "<div class='f2'><div class='fl'><label>Moneda</label>"+sel("mon",[["BRL","R$"],["VES","Bs"],["USD","$"],["USDT","USDT"]])+"</div>"+
+        "<div class='fl'><label>Tope del mes</label><input type='text' inputmode='decimal' value='"+_comaCab(d.monto===""||d.monto===undefined?"":d.monto)+"' oninput='S.nBolsa.monto=_num(this)'></div></div>"+
+      (d.tipo==="fijo"&&(S.compromisos||[]).length?
+        "<div style='font-size:11px;color:var(--tx3);margin:2px 0 4px'>Pago programado que va en esta bolsa (se paga desde su fila):</div>"+
+        (S.compromisos||[]).filter(function(c){ return c&&(c.activo||(d.cmps||[]).indexOf(String(c.id))>=0); }).map(function(c){
+          return "<label style='display:flex;align-items:center;gap:6px;font-size:12px;padding:3px 0;cursor:pointer'><input type='checkbox'"+((d.cmps||[]).indexOf(String(c.id))>=0?" checked":"")+
+            " onchange='_setBolsaCmp(\""+_jsAttr(String(c.id))+"\",this.checked)'> "+_escAud(c.nombre)+" <span style='color:var(--tx4)'>· "+f2(c.monto)+" "+_escAud(c.moneda||"")+"</span></label>";
+        }).join(""):"")+
+      "<div style='display:flex;gap:8px;margin-top:10px'>"+
+        "<button onclick='if(_numsOk(this))guardarBolsa()' style='flex:1;padding:10px;border:none;border-radius:9px;background:var(--tit);color:var(--sobre-color);font-size:13px;font-weight:800;cursor:pointer;font-family:inherit'>💾 Guardar</button>"+
+        "<button onclick='S.nBolsa=null;R()' style='padding:10px 14px;border:1px solid var(--ln);border-radius:9px;background:var(--sup);color:var(--tx2);font-size:13px;cursor:pointer;font-family:inherit'>Cancelar</button>"+
+      "</div>"+
+    "</div>":
+    "<button onclick='editarBolsa(\"\")' style='width:100%;margin-top:10px;padding:10px;border:2px dashed var(--tit);border-radius:10px;background:var(--sup);color:var(--tit);font-size:12.5px;font-weight:800;cursor:pointer;font-family:inherit'>➕ Nueva bolsa</button>";
+  return "<div style='margin-top:14px'>"+
+    "<button id='bolsas-ed-bt' onclick='_verEditorBolsas()' style='background:none;border:1px solid var(--ln);color:var(--tx2);padding:7px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>"+(ab?"⚙️ Bolsas ▴":"⚙️ Bolsas: crear, editar, pausar ▾")+"</button>"+
+    "<div id='bolsas-ed' style='display:"+(ab?"block":"none")+";margin-top:8px'>"+bs.map(fila).join("")+form+"</div>"+
+  "</div>";
+}
+
+// El formulario de registrar, plegado. Al guardar se cierra: lo que se quiere
+// ver entonces es cómo quedó la bolsa.
+function _rotFormEg(){ return "➕ Registrar gasto "+(S._verFormEg?"▴":"▾"); }
+function _verFormEg(abrir){
+  S._verFormEg=(abrir===true)?true:!S._verFormEg;
+  var el=document.getElementById("eg-form"), bt=document.getElementById("eg-form-bt");
+  if(el) el.style.display=S._verFormEg?"block":"none";
+  if(bt&&bt.firstChild) bt.firstChild.textContent=_rotFormEg();
+}
+// ➕ en la fila de una bolsa: abre el formulario con esa bolsa ya elegida.
+function registrarEnBolsa(id){
+  if(!S.nEg.date) S.nEg.date=td();
+  S._verFormEg=true;
+  elegirBolsaEg("b:"+id);                         // elige y repinta
+  setTimeout(function(){ var el=document.getElementById("eg-form-bt"); if(el&&el.scrollIntoView) el.scrollIntoView({block:"start",behavior:"smooth"}); },30);
+}
+// Las tablas de lo pagado, plegadas con su número de gastos.
+function _htmlPlegarPagados(k, n, tabla){
+  var ab=!!(S._verPag&&S._verPag[k]);
+  return "<button id='pag-"+k+"-bt' type='button' onclick='_verPagados(\""+k+"\")' style='background:none;border:1px solid var(--ln);color:var(--tx2);padding:7px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit;margin-bottom:8px'>"+
+      "📋 Pagados este mes · "+n+" "+(ab?"▴":"▾")+"</button>"+
+    "<div id='pag-"+k+"' style='display:"+(ab?"block":"none")+"'>"+tabla+"</div>";
+}
+function _verPagados(k){
+  S._verPag=S._verPag||{}; S._verPag[k]=!S._verPag[k];
+  var el=document.getElementById("pag-"+k), bt=document.getElementById("pag-"+k+"-bt");
+  if(el) el.style.display=S._verPag[k]?"block":"none";
+  if(bt) bt.textContent=bt.textContent.replace(/[▾▴]\s*$/, S._verPag[k]?"▴":"▾");
+}
+// El plegable del sueldo dentro del hogar (era la pestaña Personal).
+function _rotSueldoEg(disp){
+  return "💼 Tu sueldo y tus cuentas 💜 · disponible "+(disp<0?"−$":"$")+f2(Math.abs(disp))+" "+(S._verSueldoEg?"▴":"▾");
+}
+function _verSueldoEg(){
+  S._verSueldoEg=!S._verSueldoEg;
+  var el=document.getElementById("eg-sueldo"), bt=document.getElementById("eg-sueldo-bt");
+  if(el) el.style.display=S._verSueldoEg?"block":"none";
+  if(bt) bt.textContent=bt.textContent.replace(/[▾▴]\s*$/, S._verSueldoEg?"▴":"▾");
+}
+// ── Los gastos del hogar de diciembre que están como de la empresa ─────────
+// Sus gastos y los de Julio de diciembre (unos $266) se registraron como
+// egresos de la empresa, y eso bajó la utilidad y su sueldo. Se pasan al hogar
+// de una vez y con su OK, y solo los de un mes que siga abierto: un mes cerrado
+// enseña lo que se guardó (ARREGLO 155).
+function _gastosHogarEnEmpresa(){
+  var cats={}; _CATS_QUE_SON_HOGAR.forEach(function(c){ cats[c]=1; });
+  var cerrados={}; (S.cierresMes||[]).forEach(function(c){ if(c&&c.mesKey) cerrados[c.mesKey]=1; });
+  return (S.egresos||[]).filter(function(e){
+    if(!e||e.tipo!=="empresa"||!cats[_normCat(e.cat)]) return false;
+    var m=getMesAnio(e.d); if(!m.mes) return false;
+    return !cerrados[m.anio+"-"+String(parseInt(m.mes,10)).padStart(2,"0")];
+  });
+}
+function _htmlPasarAHogar(){
+  var l=_gastosHogarEnEmpresa();
+  if(!l.length) return "";
+  var u=Math.round(l.reduce(function(a,e){ return a+(parseFloat(e.usdt)||0); },0)*100)/100;
+  return "<div style='background:var(--avi-sup);border:1.5px solid var(--avi-ln);border-radius:10px;padding:11px 13px;margin-bottom:12px;font-size:12px;color:var(--avi-tx);line-height:1.55'>"+
+    "🏠 <b>"+l.length+" gasto"+(l.length===1?"":"s")+" del hogar (tuyos y de Julio) están como gastos de la empresa · $"+f2(u)+".</b> "+
+    "Bajan la utilidad y tu sueldo. Pasarlos al hogar no mueve ningún saldo."+
+    "<div style='margin-top:7px'><button onclick='pasarGastosAHogar()' style='background:var(--rol-ee);color:var(--sobre-color);border:none;padding:7px 12px;border-radius:8px;font-size:12px;font-weight:700;cursor:pointer;font-family:inherit'>🏠 Pasarlos al hogar</button></div>"+
+  "</div>";
+}
+function pasarGastosAHogar(){
+  var l=_gastosHogarEnEmpresa();
+  if(!l.length) return;
+  var meses={}; l.forEach(function(e){ var m=getMesAnio(e.d); var k=m.anio+"-"+String(parseInt(m.mes,10)).padStart(2,"0"); (meses[k]=meses[k]||[]).push(e); });
+  var pct=parseFloat((S.config||{}).pct_sueldo)||0.05;
+  var txt=Object.keys(meses).sort().map(function(k){
+    var u=meses[k].reduce(function(a,e){ return a+(parseFloat(e.usdt)||0); },0);
+    // Lo pagado con una cuenta de la empresa pasa a ser adelanto de su sueldo
+    // (ARREGLO 284); lo pagado sin cuenta o desde una 💜, no.
+    var ad=meses[k].filter(function(e){ return _esAdelantoSueldo(Object.assign({},e,{tipo:"personal"})); })
+      .reduce(function(a,e){ return a+(parseFloat(e.usdt)||0); },0);
+    var c=calcMesCompleto(k), p=k.split("-");
+    return getMesLabel(p[1],p[0])+": "+meses[k].length+" gastos · $"+f2(u)+"\n"+
+      "  utilidad $"+f2(c.utilidadEmpresa)+" → $"+f2(c.utilidadEmpresa+u)+"\n"+
+      "  tu sueldo $"+f2(c.utilidadEmpresa*pct)+" → $"+f2((c.utilidadEmpresa+u)*pct)+
+      (ad>0.005?"\n  lo que sacaste para ti (adelanto de sueldo) sube $"+f2(ad):"");
+  }).join("\n\n");
+  if(!confirm("Pasar al HOGAR:\n\n"+txt+"\n\n"+
+    "No mueve ningún saldo ni ningún lote: el dinero ya salió cuando lo registraste. Esas tres categorías ("+_CATS_QUE_SON_HOGAR.join(", ")+") dejan de salir en el formulario de la empresa.\n\n¿Pasarlos?")) return;
+  var ids={}; l.forEach(function(e){ ids[String(e.id)]=1; });
+  S.egresos_personales=S.egresos_personales||[];
+  S.egresos=(S.egresos||[]).filter(function(e){
+    if(!ids[String(e.id)]) return true;
+    _marcarBorradoMerge("egresos", e.id);          // o el otro aparato lo devuelve
+    var n=Object.assign({},e,{tipo:"personal",_mod:Date.now()});
+    S.egresos_personales.push(n);
+    return false;
+  });
+  var fuera={}; _CATS_QUE_SON_HOGAR.forEach(function(c){ fuera[c]=1; });
+  if(S.config&&Array.isArray(S.config.cats_empresa)) S.config.cats_empresa=S.config.cats_empresa.filter(function(c){ return !fuera[_normCat(c)]; });
+  logAudit("EGRESO_A_HOGAR", l.length+" gastos → hogar");
+  saveData(); R();
+  alert("✅ "+l.length+" gastos pasados al hogar. Ningún saldo se tocó.");
+}
 function rEgresos(){
   var f=S.nEg;
   var mesKey=getMesKeyActual();
   var CATS_EMP=getCatsEmpresa();
   var CATS_PER=getCatsPersonal();
   var esPersonal=(f.tipo==="personal");
-  var egTab=S._egTab||"empresa"; // pestaña activa: empresa, personal o socio
+  // ARREGLO 305: Empresa y Personal son UNA pestaña, "gastos", con la empresa
+  // arriba y el hogar abajo: una sola pantalla que copiar o imprimir. Lo que
+  // venga guardado de antes ("empresa"/"personal") cae ahí.
+  var egTab=S._egTab||"gastos";
+  if(egTab==="empresa"||egTab==="personal") egTab="gastos";
+  var _hayBolsas=_bolsas().length>0;
+  var gb=_gastoBolsas(mesKey);
 
   // ── Datos socios ──
   var socios=(S.config&&S.config.socios)||[];
@@ -43734,7 +44354,11 @@ function rEgresos(){
   }).join("");
 
   // ── Filas personal ──
-  var rowsPer=epMes.filter(function(e){return e.pagada;}).slice().reverse().map(function(e){
+  // ARREGLO 305: por fecha, la más nueva arriba. Lo que se pasa de la empresa
+  // al hogar entra al final de la lista y, en el orden de la lista, salía abajo.
+  var _fechaOrd=function(e){ var q=String(e.d||"").split("/"); return (q[2]||"")+(q[1]||"")+(q[0]||""); };
+  var rowsPer=epMes.filter(function(e){return e.pagada;}).slice().sort(function(a,b){
+      return _fechaOrd(b).localeCompare(_fechaOrd(a)) || String(b.id).localeCompare(String(a.id)); }).map(function(e){
     return "<tr><td>"+e.d+"</td>"+
     "<td><span style='background:var(--mo6-b);color:var(--rol-ee);padding:2px 6px;border-radius:5px;font-size:11px;font-weight:700'>"+_escAud(e.cat)+"</span></td>"+
     "<td style='font-size:12px'>"+_escAud(e.mot)+_htmlQuien(e)+"</td>"+
@@ -43759,7 +44383,7 @@ function rEgresos(){
   // ── Pendientes empresa (Pagos Programados / compromisos) — mismo mes ──
   var cmpsEmpPend=_cmpEmpPendientes(mesKey);
   var cmpEmpPendUsdt=Math.round(cmpsEmpPend.reduce(function(a,c){return a+(parseFloat(c.usdt)||0);},0)*100)/100;
-  var pendRowsCmp=cmpsEmpPend.map(function(c){
+  var pendRowsCmp=cmpsEmpPend.filter(function(c){ var b=_bolsaDeCmp(c.id); return !(b&&b.activa!==false); }).map(function(c){
     return "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--ln2d)'>"+
     "<div><div style='font-size:12px;font-weight:500'>📅 "+_escAud(c.nombre)+"</div><div style='font-size:11px;color:var(--tx4)'>día "+c.diaVence+" · programado</div></div>"+
     "<div style='display:flex;align-items:center;gap:6px'>"+
@@ -43808,6 +44432,9 @@ function rEgresos(){
           : "remesas + ganancia extra − gastos · lo mismo que el Cierre")+"</div></div>"+
     "</div>"+
     _htmlBotonImagenEgresos(mesKey)+
+    // ARREGLO 305: con bolsas, la distribución son las propias bolsas (con su
+    // tope), y lo que no tiene bolsa se nombra debajo: nada se pierde.
+    (_hayBolsas?"<div style='margin-bottom:14px'>"+_htmlGrupoBolsas("empresa",mesKey,gb)+"</div>":
     (catEmpSort.length?
       "<div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:10px'>📊 Distribución empresa</div>"+
       "<div style='display:flex;flex-direction:column;gap:7px;margin-bottom:16px'>"+
@@ -43818,14 +44445,13 @@ function rEgresos(){
           "<div style='flex:1;background:var(--sup2g);border-radius:20px;height:8px;overflow:hidden'><div style='height:100%;border-radius:20px;background:"+EMP_COLORS[i%5]+";width:"+pct+"%'></div></div>"+
           "<div style='font-size:11px;font-weight:700;width:44px;text-align:right'>$"+f2(catEmpMap[cat])+"</div>"+
           "<div style='font-size:10.5px;color:var(--tx4);width:28px'>"+pct+"%</div></div>";
-      }).join("")+"</div>":"<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:12px 0'>Sin gastos empresa este mes</div>")+
-    (pendEmpresaCombinado>0?
+      }).join("")+"</div>":"<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:12px 0'>Sin gastos empresa este mes</div>"))+
+    (pendEmpresaCombinado>0&&pendRowsCombinado?
       "<div style='background:var(--am6-j);border-radius:10px;padding:12px;margin-bottom:14px'>"+
       "<div style='font-size:11px;font-weight:700;color:var(--am2-h);margin-bottom:8px'>⚠️ Por pagar — $"+f2(pendEmpresaCombinado)+" USDT "+btnGen+"</div>"+
       pendRowsCombinado+"</div>":"")+
     (rowsEmp?
-      "<div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:8px'>📋 Pagados este mes</div>"+
-      "<div class='tw'><table><thead><tr><th>Fecha</th><th>Cat.</th><th>Motivo</th><th style='text-align:right'>Monto</th><th style='text-align:right'>USDT</th><th></th></tr></thead><tbody>"+rowsEmp+"</tbody></table></div>":
+      _htmlPlegarPagados("emp",_nPag,"<div class='tw'><table><thead><tr><th>Fecha</th><th>Cat.</th><th>Motivo</th><th style='text-align:right'>Monto</th><th style='text-align:right'>USDT</th><th></th></tr></thead><tbody>"+rowsEmp+"</tbody></table></div>"):
       "<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:16px 0'>Sin gastos empresa este mes</div>");
 
   // ── Panel de cuentas personales (tu propia plata — separado de la empresa) ──
@@ -43879,8 +44505,11 @@ function rEgresos(){
     "<div style='font-size:10.5px;color:rgba(255,255,255,.5);margin-top:2px'>Este dinero es tuyo — no afecta el sueldo teórico de la empresa que ves abajo.</div>"+
     "</div>":"";
 
-  // ── Contenido pestaña personal ──
-  var tabPersonal=
+  // ── El sueldo y las cuentas 💜 ──
+  // ARREGLO 305: era la pestaña Personal. Se queda entero, plegado al final
+  // del hogar: se mira una vez al mes y los gastos del hogar ya tienen sus
+  // bolsas arriba.
+  var _sueldoBloque=
     panelCuentasPersonales+
     "<div style='background:linear-gradient(135deg,var(--az1-a),var(--mo1-a));border-radius:12px;padding:14px;margin-bottom:14px;color:var(--sobre-color)'>"+
     "<div style='font-size:10.5px;color:var(--am3-j);font-weight:700;margin-bottom:8px'>💼 SUELDO — "+Math.round(pctSueldo*100)+"% de la utilidad ($"+f2(baseNeta)+")</div>"+
@@ -43889,12 +44518,8 @@ function rEgresos(){
     "<div><div style='font-size:10.5px;color:var(--tx3);margin-bottom:2px'>Gastado</div><div style='font-size:16px;font-weight:800;color:var(--rj4)'>$"+f2(epPag)+"</div></div>"+
     "<div><div style='font-size:10.5px;color:var(--tx3);margin-bottom:2px'>Disponible hoy</div><div style='font-size:16px;font-weight:800;color:"+(dispPersonal>=0?"var(--ok-cl)":"var(--rj4)")+"'>$"+f2(dispPersonal)+"</div></div>"+
     "</div></div>"+
-    "<div style='display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:14px'>"+
-    "<div style='background:var(--mo6-d);border:1.5px solid var(--mo5-a);border-radius:12px;padding:12px;text-align:center'><div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:5px'>💸 Gastado</div><div style='font-size:18px;font-weight:800;color:var(--rol-ee)'>$"+f2(epPag)+"</div><div style='font-size:10.5px;color:var(--tx4)'>"+epMes.filter(_cuentaContraSueldo).length+" gastos</div></div>"+
-    "<div style='background:"+(dispPersonal>=0?"var(--vd6-b)":"var(--rj6-j)")+";border:2px solid "+(dispPersonal>=0?"var(--vd5)":"var(--mal)")+";border-radius:12px;padding:12px;text-align:center'><div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:5px'>💵 Disponible</div><div style='font-size:18px;font-weight:800;color:"+(dispPersonal>=0?"var(--ok)":"var(--mal)")+"'>$"+f2(dispPersonal)+"</div></div>"+
-    "</div>"+
-    // ARREGLO 284: la lista de lo que la empresa le pagó, aquí también: es la
-    // pestaña donde ella mira su plata. Sale de _htmlAdelantos(), un sitio.
+    // (Aquí iban dos cajitas con Gastado y Disponible: repetían las dos cifras
+    // de la tarjeta de encima, ARREGLO 98.)
     (function(){var _a=_htmlAdelantos("per");return _a?"<div style='margin-bottom:14px'>"+_a+"</div>":"";}())+
     // ── ARREGLO 105 · ¿el sueldo esta apartado, o solo calculado? ──────────
     // Hasta aqui la pantalla decia cuanto le toca y nada mas. El dinero no se
@@ -43952,7 +44577,33 @@ function rEgresos(){
         (sa.falta>0.005?"<div style='font-size:10.5px;color:var(--tx4);margin-top:8px;line-height:1.55'>Se aparta solo lo que sobra de verdad. Muévelo primero en tu banco/Binance: el botón deja el traspaso escrito y al guardarlo te pregunta si ya lo moviste.</div>":"")+
       "</div>";
     })()+
-    repUI+
+    repUI;
+
+  // ── Por pagar del hogar: gastos sin pagar y pagos programados sin bolsa ──
+  var _pendHogarEg=epMes.filter(function(e){ return !e.pagada; });
+  var _pendHogarCmp=getCompromisosParaMes(mesKey).filter(function(c){
+    if(_cmpTipo(c)!=="personal") return false;
+    var b=_bolsaDeCmp(c.id); if(b&&b.activa!==false) return false;
+    var pg=getCmpPago(c,mesKey); return !(pg&&pg.pagado);
+  });
+  var _filaPend=function(txt,sub,monto,botones){
+    return "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 0;border-bottom:1px solid var(--ln2d)'>"+
+      "<div><div style='font-size:12px;font-weight:500'>"+txt+"</div><div style='font-size:11px;color:var(--tx4)'>"+sub+"</div></div>"+
+      "<div style='display:flex;align-items:center;gap:6px'><span style='font-weight:700;color:var(--am2-h)'>"+monto+"</span>"+botones+"</div></div>";
+  };
+  var _pendHogarHtml=_pendHogarEg.map(function(e){
+      return _filaPend(_escAud(e.mot),e.d,f2(e.monto)+" "+_escAud(e.mon||"BRL"),
+        "<button onclick='pagarEgPersonal("+JSON.stringify(e.id)+")' style='background:var(--ok);color:var(--sobre-color);border:none;padding:5px 8px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer'>✅</button>"+
+        "<button onclick='delEgPer("+JSON.stringify(e.id)+")' style='background:none;border:none;cursor:pointer;font-size:13px'>🗑️</button>");
+    }).join("")+
+    _pendHogarCmp.map(function(c){
+      return _filaPend("📅 "+_escAud(c.nombre),"día "+c.diaVence+" · programado",f2(c.monto)+" "+_escAud(c.moneda),
+        "<button onclick='pagarCompromiso(\""+_jsAttr(String(c.id))+"\",\""+mesKey+"\")' style='background:var(--ok);color:var(--sobre-color);border:none;padding:5px 8px;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer'>✅</button>");
+    }).join("");
+
+  // ── Contenido del hogar ──
+  var tabHogar=
+    (_hayBolsas?"<div style='margin-bottom:14px'>"+(_htmlGrupoBolsas("hogar",mesKey,gb)||"<div style='font-size:12px;color:var(--tx4);padding:8px 0'>No hay bolsas del hogar.</div>")+"</div>":
     (catPerSort.length?
       "<div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:10px'>📊 Distribución personal</div>"+
       "<div style='display:flex;flex-direction:column;gap:7px;margin-bottom:16px'>"+
@@ -43963,29 +44614,51 @@ function rEgresos(){
           "<div style='flex:1;background:var(--sup2g);border-radius:20px;height:8px;overflow:hidden'><div style='height:100%;border-radius:20px;background:"+PER_COLORS[i%5]+";width:"+pct+"%'></div></div>"+
           "<div style='font-size:11px;font-weight:700;width:44px;text-align:right'>$"+f2(catPerMap[cat])+"</div>"+
           "<div style='font-size:10.5px;color:var(--tx4);width:28px'>"+pct+"%</div></div>";
-      }).join("")+"</div>":"<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:12px 0'>Sin gastos personales este mes</div>")+
+      }).join("")+"</div>":"<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:12px 0'>Sin gastos personales este mes</div>"))+
+    (_pendHogarHtml?
+      "<div style='background:var(--am6-j);border-radius:10px;padding:12px;margin:0 0 14px'>"+
+      "<div style='font-size:11px;font-weight:700;color:var(--am2-h);margin-bottom:8px'>⚠️ Por pagar del hogar</div>"+_pendHogarHtml+"</div>":"")+
     (rowsPer?
-      "<div style='font-size:10.5px;font-weight:700;color:var(--tx3);text-transform:uppercase;margin-bottom:8px'>📋 Gastos personales</div>"+
-      "<div class='tw'><table><thead><tr><th>Fecha</th><th>Cat.</th><th>Motivo</th><th style='text-align:right'>Monto</th><th style='text-align:right'>USDT</th><th></th></tr></thead><tbody>"+rowsPer+"</tbody></table></div>":
-      "<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:16px 0'>Sin gastos personales este mes</div>");
+      _htmlPlegarPagados("hog",epMes.filter(function(e){return e.pagada;}).length,"<div class='tw'><table><thead><tr><th>Fecha</th><th>Cat.</th><th>Motivo</th><th style='text-align:right'>Monto</th><th style='text-align:right'>USDT</th><th></th></tr></thead><tbody>"+rowsPer+"</tbody></table></div>"):
+      "<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:16px 0'>Sin gastos del hogar este mes</div>")+
+    // El sueldo plegado: por su id y sin R() (ARREGLO 32); lo abierto vive en S
+    // (ARREGLO 165). La cabecera dice lo disponible, que es lo que se mira.
+    "<div style='margin-top:14px'>"+
+      "<button id='eg-sueldo-bt' onclick='_verSueldoEg()' style='width:100%;text-align:left;background:var(--mo6-d);border:1.5px solid var(--mo5-a);color:var(--tx2);padding:10px 12px;border-radius:10px;font-size:12.5px;font-weight:700;cursor:pointer;font-family:inherit'>"+
+        _rotSueldoEg(dispPersonal)+"</button>"+
+      "<div id='eg-sueldo' style='display:"+(S._verSueldoEg?"block":"none")+";margin-top:10px'>"+_sueldoBloque+"</div>"+
+    "</div>";
 
   return (
     "<div style='max-width:680px;margin:0 auto'>"+
     // ══ FORMULARIO FIJO ARRIBA ══
     "<div class='sec' style='margin-bottom:0;border-radius:14px 14px 0 0;border-bottom:1px solid var(--ln2b)'>"+
-    "<div class='sec-title'>➕ Registrar gasto</div>"+
+    // ARREGLO 305: plegado en una línea (sus palabras: "para que no quede que 1
+    // sola cosa abarque toda la pantalla"). Lo abierto vive en S (ARREGLO 165)
+    // y abrir no repinta (ARREGLO 32).
+    "<button id='eg-form-bt' type='button' onclick='_verFormEg()' style='width:100%;text-align:left;background:var(--sup2f);border:1.5px solid var(--ln);border-radius:10px;padding:11px 13px;cursor:pointer;font-family:inherit'>"+
+      "<span style='font-size:14px;font-weight:800;color:var(--tit)'>"+_rotFormEg()+"</span></button>"+
+    "<div id='eg-form' style='display:"+(S._verFormEg?"block":"none")+";margin-top:12px'>"+
+    // ARREGLO 305: con bolsas, la bolsa decide empresa u hogar: el interruptor
+    // de arriba y el selector de categoría sobran (dos sitios para decir lo
+    // mismo, ARREGLO 98). Sin bolsas, queda como estaba.
+    (_hayBolsas?
+      "<div class='f2'><div class='fl'><label>Fecha</label><input type='date' value='"+f.date+"' onchange='S.nEg.date=this.value;_pintarQuedaBolsaEg()'></div>"+
+      "<div class='fl'><label>Bolsa</label>"+_htmlSelectBolsaEg()+"</div></div>"+
+      "<div id='eg-bolsa-queda' style='margin:-4px 0 10px'>"+_htmlQuedaBolsaEg()+"</div>"
+    :
     "<div style='display:flex;background:var(--sup2f);border-radius:10px;padding:3px;gap:3px;margin-bottom:14px'>"+
     "<button onclick='setEgEmp()' style='flex:1;padding:10px;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;background:"+(!esPersonal?"var(--tit)":"transparent")+";color:"+(!esPersonal?"var(--sobre-color)":"var(--tx3)")+"'>🏢 Empresa</button>"+
     "<button onclick='setEgPer()' style='flex:1;padding:10px;border:none;border-radius:8px;font-size:13px;font-weight:700;cursor:pointer;font-family:inherit;background:"+(esPersonal?"var(--rol-ee)":"transparent")+";color:"+(esPersonal?"var(--sobre-color)":"var(--tx3)")+"'>👤 Personal</button>"+
     "</div>"+
     "<div class='f2'><div class='fl'><label>Fecha</label><input type='date' value='"+f.date+"' onchange='S.nEg.date=this.value'></div>"+
-    "<div class='fl'><label>Categoría</label><select onchange='S.nEg.cat=this.value'>"+cOpts+"</select></div></div>"+
+    "<div class='fl'><label>Categoría</label><select onchange='S.nEg.cat=this.value'>"+cOpts+"</select></div></div>")+
     "<div class='fl' style='margin-bottom:12px'><label>Motivo</label><input type='text' placeholder='ej: Nubank, internet...' value='"+(f.mot||"")+"' oninput='S.nEg.mot=this.value'></div>"+
     "<div class='f2'><div class='fl'><label>Moneda</label><select onchange='chgMon(this.value)'>"+["BRL","VES","USD","USDT"].map(function(m){return "<option"+(monAct===m?" selected":"")+">"+m+"</option>";}).join("")+"</select></div>"+
     "<div class='fl'><label>Cuenta</label><select onchange='S.nEg.cuentaId=this.value;R()'><option value=''>— Efectivo / mi sueldo —</option>"+ctasF.map(function(c){return "<option value='"+c.id+"'"+(f.cuentaId===c.id?" selected":"")+">"+_escAud(c.nombre)+"</option>";}).join("")+"</select></div></div>"+
     (esPersonal?
       (!f.cuentaId?
-        "<div style='background:var(--mo6-d);border:1px solid var(--mo5-a);border-radius:8px;padding:8px 10px;margin:-4px 0 12px;font-size:11px;color:var(--rol-ee)'>💼 Sin cuenta seleccionada → este gasto se resta directo de <b>tu sueldo</b> (💼 MI SUELDO 30%), sin tocar ninguna cuenta bancaria. Úsalo cuando ya vendiste/gastaste el dinero por fuera (ej: vendiste USDT de tu sueldo y gastaste los reales).</div>":
+        "<div style='background:var(--mo6-d);border:1px solid var(--mo5-a);border-radius:8px;padding:8px 10px;margin:-4px 0 12px;font-size:11px;color:var(--rol-ee)'>💼 Sin cuenta seleccionada → este gasto se resta directo de <b>tu sueldo</b> (💼 MI SUELDO "+Math.round(pctSueldo*100)+"%), sin tocar ninguna cuenta bancaria. Úsalo cuando ya vendiste/gastaste el dinero por fuera (ej: vendiste USDT de tu sueldo y gastaste los reales).</div>":
         "<div style='background:var(--am6-a);border:1px solid var(--am4);border-radius:8px;padding:8px 10px;margin:-4px 0 12px;font-size:11px;color:var(--avi-tx)'>🏦 Se descontará de esa cuenta específica y se contará contra ese \"bolsillo\", no contra tu sueldo directamente.</div>")
       :"")+
     "<div class='f2'><div class='fl'><label>Monto ("+monAct+")</label><input type='text' inputmode='decimal' data-req='1' placeholder='0.00' value='"+_comaCab((f.monto||""))+"' oninput='chgMonto(_num(this))'></div>"+
@@ -43996,7 +44669,7 @@ function rEgresos(){
     "<label style='display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer'><input type='checkbox' "+(f.fija?"checked":"")+" onchange='S.nEg.fija=this.checked;R()'> ⭐ Recurrente</label>"+
     "<label style='display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer'><input type='checkbox' "+(f.pagada?"checked":"")+" onchange='S.nEg.pagada=this.checked'> ✅ Ya pagado</label></div>"+
     (f.fija?"<div class='fl' style='margin-bottom:12px'><label>📅 Día de pago (1-28)</label><input type='text' inputmode='decimal' min='1' max='28' value='"+_comaCab((f.diaPago||""))+"' oninput='S.nEg.diaPago=_num(this)'></div>":"")+
-    "<button onclick='if(_numsOk(this))saveEg()' style='width:100%;padding:13px;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;background:"+(esPersonal?"var(--rol-ee)":"var(--tit)")+";color:var(--sobre-color)'>💾 Guardar "+(esPersonal?"gasto personal":"egreso empresa")+"</button></div>"+
+    "<button onclick='if(_numsOk(this))saveEg()' style='width:100%;padding:13px;border:none;border-radius:10px;font-size:14px;font-weight:700;cursor:pointer;font-family:inherit;background:"+(esPersonal?"var(--rol-ee)":"var(--tit)")+";color:var(--sobre-color)'>💾 Guardar "+(_hayBolsas&&!f.bolsaId&&!f._sinBolsa?"gasto":esPersonal?(_hayBolsas?"gasto del hogar":"gasto personal"):"egreso empresa")+"</button></div></div>"+
 
     // ARREGLO 153: los gastos personales guardados en la lista de la empresa.
     // Va ARRIBA de las pestañas a propósito: no es de ninguna de las tres —ese
@@ -44052,10 +44725,8 @@ function rEgresos(){
 
     // ══ PESTAÑAS ══
     "<div style='display:flex;background:var(--sup);border-bottom:2px solid var(--ln2b);margin-bottom:0'>"+
-    "<button onclick='setTabEmp()' style='flex:1;padding:12px;border:none;border-bottom:3px solid "+(egTab==="empresa"?"var(--az2-b)":"transparent")+";background:var(--sup);font-size:12px;font-weight:700;color:"+(egTab==="empresa"?"var(--tit)":"var(--tx4)")+";cursor:pointer;font-family:inherit'>"+
-    "🏢 Empresa <span style='background:var(--mal);color:var(--sobre-color);padding:1px 6px;border-radius:10px;font-size:11px;margin-left:3px'>$"+f2(egEmpPag)+"</span></button>"+
-    "<button onclick='setTabPer()' style='flex:1;padding:12px;border:none;border-bottom:3px solid "+(egTab==="personal"?"var(--rol-ee)":"transparent")+";background:var(--sup);font-size:12px;font-weight:700;color:"+(egTab==="personal"?"var(--rol-ee)":"var(--tx4)")+";cursor:pointer;font-family:inherit'>"+
-    "👤 Personal <span style='background:"+(epPag>sueldoProy?"var(--mal)":"var(--rol-ee)")+";color:var(--sobre-color);padding:1px 6px;border-radius:10px;font-size:11px;margin-left:3px'>$"+f2(epPag)+"</span></button>"+
+    "<button onclick='setTabGastos()' style='flex:1;padding:12px;border:none;border-bottom:3px solid "+(egTab==="gastos"?"var(--az2-b)":"transparent")+";background:var(--sup);font-size:12px;font-weight:700;color:"+(egTab==="gastos"?"var(--tit)":"var(--tx4)")+";cursor:pointer;font-family:inherit'>"+
+    "🧾 Gastos del mes</button>"+
     "<button onclick='setTabSocio()' style='flex:1;padding:12px;border:none;border-bottom:3px solid "+(egTab==="socio"?"var(--vd2)":"transparent")+";background:var(--sup);font-size:12px;font-weight:700;color:"+(egTab==="socio"?"var(--vd2)":"var(--tx4)")+";cursor:pointer;font-family:inherit'>"+
     "🤝 Socios <span style='background:var(--vd2);color:var(--sobre-color);padding:1px 6px;border-radius:10px;font-size:11px;margin-left:3px'>$"+f2(gsSocioTotal)+"</span></button>"+
     (function(){var pMes=getCmpPendientesMes(getMesKeyActual?getMesKeyActual():mesKeyActualYM());return "<button onclick='setTabCompromisos()' style='flex:1;padding:12px;border:none;border-bottom:3px solid "+(egTab==="compromisos"?"var(--am2-b)":"transparent")+";background:var(--sup);font-size:12px;font-weight:700;color:"+(egTab==="compromisos"?"var(--avi-tx)":"var(--tx4)")+";cursor:pointer;font-family:inherit'>"+
@@ -44064,7 +44735,12 @@ function rEgresos(){
 
     // ══ CONTENIDO DE LA PESTAÑA ACTIVA ══
     "<div class='sec' style='border-radius:0 0 14px 14px;margin-top:0'>"+
-    (egTab==="empresa"?tabEmpresa:egTab==="personal"?tabPersonal:egTab==="compromisos"?rTabCompromisos():rTabSocios(socios,gsSocioMes,mesKey))+
+    (egTab==="gastos"?
+      _htmlCabPresupuesto(mesKey,gb)+_htmlArmarPresupuesto()+_htmlPasarAHogar()+
+      "<div style='font-size:13px;font-weight:900;color:var(--tit);letter-spacing:.3px;margin:2px 0 10px'>🏢 EMPRESA</div>"+tabEmpresa+
+      "<div style='font-size:13px;font-weight:900;color:var(--rol-ee);letter-spacing:.3px;margin:22px 0 10px;padding-top:14px;border-top:2px solid var(--ln2b)'>🏠 HOGAR</div>"+tabHogar+
+      _htmlEditorBolsas()
+    :egTab==="compromisos"?rTabCompromisos():rTabSocios(socios,gsSocioMes,mesKey))+
     "</div>"+
     "</div>"
   );
