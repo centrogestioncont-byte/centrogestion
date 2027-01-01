@@ -3488,7 +3488,7 @@ console.log("\nArreglo 64 · entrar con huella");
     const fueraFly = [];
     // ARREGLO 236: las piezas del flyer viven ahora en ayudantes; cuentan igual.
     ["generarFlyer", "generarMiniFlyer", "_htmlFraseFlyer", "_htmlFraseMiniFlyer",
-     "_htmlBandaFlyer", "_htmlLogoFlyer", "_flyContorno"].forEach(function(f){
+     "_htmlBandaFlyer", "_htmlLogoFlyer", "_flyContorno", "_htmlSaludoFlyer"].forEach(function(f){
       (sacarFuncion(f).match(/var\(--[\w-]+\)/g) || []).forEach(function(v){
         if (!/^var\(--fly-/.test(v)) fueraFly.push(f + " " + v);
       });
@@ -17262,6 +17262,62 @@ console.log("\nARREGLO 303 · resumen del mes en imagen");
      "'tienes en total' enseña lo que capitalRealTotal resta y suma");
   ok(/APP_VERSION/.test(hr), "la versión va dentro de la imagen");
   ok(/imagenResumenMes\(S\._cMes,this\)/.test(sacarFuncion("rInformeCierre")), "el botón está en Cierre de Mes, con el mes elegido");
+}
+
+// ── ARREGLO 304 · temporadas del flyer: el calendario, sin cruz, automatico ──
+console.log("\nARREGLO 304 · temporadas del flyer");
+{
+  const fns = ["_pascua","_nDiaDelMes","_temporadaPorFecha"].map(sacarFuncion).join("\n");
+  const porFecha = new Function(fns + "\nreturn _temporadaPorFecha;")();
+  const casos = [
+    ["2027-01-01","navidad"],["2027-01-02","reyes"],["2027-01-06","reyes"],["2027-01-07","normal"],
+    ["2027-02-02","carnaval"],["2027-02-09","carnaval"],["2027-02-10","amor"],["2027-02-14","amor"],["2027-02-15","normal"],
+    ["2027-03-20","normal"],["2027-03-21","santa"],["2027-03-28","santa"],["2027-03-29","normal"],
+    ["2027-05-02","normal"],["2027-05-03","madre"],["2027-05-09","madre"],["2027-05-10","normal"],
+    ["2027-06-14","padre"],["2027-06-20","padre"],["2027-06-29","patrias"],["2027-07-05","patrias"],["2027-07-06","normal"],
+    ["2027-09-01","clases"],["2027-09-15","clases"],["2027-09-16","normal"],
+    ["2027-10-23","normal"],["2027-10-24","halloween"],["2027-10-31","halloween"],
+    ["2027-11-21","normal"],["2027-11-22","black"],["2027-11-26","black"],["2027-11-27","normal"],
+    ["2027-12-01","navidad"],["2027-12-31","navidad"],
+    ["2028-04-16","santa"],["2028-02-29","carnaval"],["2028-03-01","normal"]
+  ];
+  const mal = casos.filter(function(c){ const p=c[0].split("-"); return porFecha(new Date(+p[0], +p[1]-1, +p[2]))!==c[1]; })
+                   .map(function(c){ const p=c[0].split("-"); return c[0]+"→"+porFecha(new Date(+p[0], +p[1]-1, +p[2]))+" (esperaba "+c[1]+")"; });
+  ok(mal.length===0, "el calendario pone cada temporada en sus dias (2027 y 2028)", mal.join(", "));
+
+  const tabla = (HTML.match(/var _TEMPORADAS_FLYER = \[[\s\S]*?\n\];/) || [""])[0];
+  const ids = (tabla.match(/id:"([a-z]+)"/g)||[]).map(function(x){ return x.slice(4,-1); });
+  const faltan = ["normal","navidad","reyes","carnaval","amor","santa","madre","padre","futbol","patrias","clases","halloween","black"]
+    .filter(function(x){ return ids.indexOf(x)<0; });
+  ok(faltan.length===0, "estan las trece temporadas", faltan.join(","));
+  const devuelve = (sacarFuncion("_temporadaPorFecha").match(/return "([a-z]+)"/g)||[]).map(function(x){ return x.slice(8,-1); });
+  ok(devuelve.length>0 && devuelve.every(function(x){ return ids.indexOf(x)>=0; }) && devuelve.indexOf("futbol")<0,
+     "el calendario solo devuelve temporadas que existen, y futbol nunca (es a mano)", devuelve.join(","));
+
+  // Las pegatinas: cada una que se usa existe, y ninguna es una cruz.
+  const stkBloque = (HTML.match(/var _FLY_STK = \{[\s\S]*?\n\};/) || [""])[0];
+  const nombres = (stkBloque.match(/^  ([a-z_]+):/mg)||[]).map(function(x){ return x.trim().slice(0,-1); });
+  const usadas = (tabla.match(/(stk|chicos):\[[^\]]*\]/g)||[]).join(",").match(/"[a-z_]+"/g).map(function(x){ return x.slice(1,-1); });
+  ok(usadas.every(function(x){ return nombres.indexOf(x)>=0; }), "cada pegatina de la tabla esta dibujada",
+     usadas.filter(function(x){ return nombres.indexOf(x)<0; }).join(","));
+  ok(!/cruz|crucifijo|cross/i.test(stkBloque + tabla), "ninguna pegatina es una cruz: no son catolicos");
+  ok(/"paloma","lirio","palma","amanecer"/.test(tabla), "Semana Santa va con paloma, lirio, palma y amanecer");
+
+  // Automatico: sin nada guardado o con "auto", manda la fecha; a mano, lo suyo.
+  const tf = sacarFuncion("_temporadaFlyer");
+  ok(/if\(!id \|\| id==="auto"\) id=_temporadaPorFecha\(new Date\(\)\);/.test(tf), "sin eleccion o en automatico manda la fecha");
+  ok(/id==="auto" \|\| _TEMPORADAS_FLYER\.some/.test(sacarFuncion("_setTemporadaFlyer")), "Automatico se puede elegir");
+  ok(/id:"auto", nombre:"Automático"/.test(sacarFuncion("_htmlBotonesTemporada")), "y tiene su boton");
+
+  // Las piezas nuevas no usan nada que html2canvas no dibuje ni colores de fuera.
+  const sh = sacarFuncion("_htmlSaludoFlyer");
+  ok(!/repeating-linear-gradient|conic-gradient|clip-path|-webkit-text-stroke/.test(sh) &&
+     (sh.match(/var\(--[\w-]+\)/g)||[]).every(function(v){ return /^var\(--fly-/.test(v); }),
+     "la cinta del saludo solo usa --fly-* y nada que html2canvas no dibuje");
+  ok(/_htmlSaludoFlyer\(tm, 52\)/.test(sacarFuncion("generarFlyer")) && /_htmlSaludoFlyer\(tm, 40\)/.test(sacarFuncion("generarMiniFlyer")),
+     "los dos flyers pintan el saludo por la misma funcion");
+  ok(/tm\.adornos==="stk"/.test(sacarFuncion("_flyFondoSVG")) && /_flyPegatinas\(tm, W, H\)/.test(sacarFuncion("_flyFondoSVG")),
+     "el fondo pone las pegatinas de la temporada");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
