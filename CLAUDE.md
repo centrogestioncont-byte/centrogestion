@@ -8085,3 +8085,38 @@ una pegatina, y la banda del WhatsApp.
   Carnaval y Semana Santa salen de la Pascua; Madre y Padre, la semana que
   acaba en su domingo; Fútbol, solo a mano. La guardia fija 2027 y 2028.
 - Rosado, solo el Día de la Madre.
+
+---
+
+## Presupuesto: cada gasto en su bolsa (ARREGLO 305)
+
+Sus palabras del 31/12: *"me estoy excediendo en gastos. No sé con cuánto puedo
+gastar… a veces me como hasta la ganancia de la empresa"*, y *"no quiero anotar
+dos veces"*. Egresos pasa a ser UNA pestaña (🧾 Gastos del mes): el número grande,
+🏢 Empresa arriba y 🏠 Hogar abajo. La pestaña Personal se fue; su contenido
+(sueldo, cuentas 💜, adelantos, apartar, reponer) va plegado al final del hogar.
+
+- **Una bolsa es una categoría con tope del mes**, moneda, grupo y tipo (fijo o
+  controlable). Vive en `S.config.bolsas`, UNA clave: viaja entera y no toca las
+  listas del servidor.
+- **Lo gastado sale de los egresos** (`_gastoBolsas`, un recorrido): por
+  `bolsaId`, por su pago programado (`b.cmps`) o por el nombre de la categoría.
+  Cada mes empieza de cero por `filterByMes`.
+- **El grupo decide la LISTA**: empresa → `S.egresos`, hogar →
+  `S.egresos_personales`. Una bolsa solo cuenta los de su lista: un gasto de la
+  empresa no llena una bolsa del hogar mientras sigue bajando la utilidad.
+- **La empresa no cambia.** Lo único que mueve la utilidad es decidir que algo es
+  del hogar: el grupo de la bolsa, o el botón de una vez que pasa al hogar
+  GASTOS JULIO / GASTO(S) JHOSELIN de un mes abierto (deja marca de borrado, no
+  mueve saldos).
+- **Semáforo y aviso en un sitio** (`_estadoBolsa`, `_avisoTope`): 🟢, 🟡 al 80 %,
+  🔴 al pasarse. Un fijo tiene holgura (el IOF mueve unos reales). `saveEg` y
+  `pagarCompromiso` preguntan ANTES de mover la cuenta.
+- **Pagos programados**: `_cmpTipo` es el grupo de su bolsa. Pagar uno del hogar
+  lo apunta en la lista personal (antes quedaba huérfano en la de la empresa,
+  ARREGLO 153). Si la bolsa ya está pagada a mano, el botón pasa a "✓ ya pagado"
+  (`_marcarCmpPagado`, sin egreso).
+- **Plegado**: el formulario, las tablas de pagados, el sueldo y el editor de
+  bolsas, por su id y sin `R()`; lo abierto vive en `S`. El ＋ de cada bolsa abre
+  el formulario con esa bolsa puesta.
+- **La imagen del mes** lleva el hogar debajo de la empresa, con sus bolsas.

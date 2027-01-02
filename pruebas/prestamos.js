@@ -15956,7 +15956,9 @@ console.log("\nARREGLO 273 · El informe mensual: hoja 1 que suma, préstamos a 
 // ── ARREGLO 272 · La foto del mes de egresos de la empresa ────────────────
 console.log("\nARREGLO 272 · La foto mensual de egresos suma lo que dibuja y aparta la mercancía");
 {
-  const src=["_egOperativos","_datosEgresosMes","_montoMon","_htmlImagenEgresos"].map(sacarFuncion).join("\n");
+  // ARREGLO 305: la foto lleva el hogar debajo; sus piezas entran en la caja.
+  const src=["_egOperativos","_datosEgresosMes","_montoMon","_htmlImagenEgresos","_htmlImagenHogar","_datosHogarMes",
+    "_bolsas","_bolsaPorId","_grupoBolsa","_normCat","_bolsaDeCmp","_bolsaDeEgreso","_montoEnMon","_gastoBolsas","_holguraFijo","_estadoBolsa"].map(sacarFuncion).join("\n");
   const esc=(t)=>String(t).replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;").replace(/"/g,"&quot;").replace(/'/g,"&#39;");
   const f2=(v)=>(Math.round((+v||0)*100)/100).toFixed(2).replace(".",",");
   const S={egresos:[
@@ -16756,7 +16758,7 @@ console.log("\nARREGLO 294 · mover un abono a otro préstamo, sin mover cuentas
 // de mentira: lo que se prueba es la cuenta, no el dibujado.
 {
   console.log("\n— ARREGLO 277 · caixinha de la ganancia —");
-  const src=["getCompromisosParaMes","getCmpPago","_cmpEmpPendientes","_cuentaCaixinha","_usdtTraspasoCaixa","_costoArticulo","_mesDeMercancia","getMesAnio","_cobradoVentaPorMes","_fiadoDelMes","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n")+"\n"+HTML.match(/var _FIADO_DESDE = "[^"]+";/)[0];
+  const src=["getCompromisosParaMes","getCmpPago","_bolsas","_grupoBolsa","_bolsaDeCmp","_cmpTipo","_cmpEmpPendientes","_cuentaCaixinha","_usdtTraspasoCaixa","_costoArticulo","_mesDeMercancia","getMesAnio","_cobradoVentaPorMes","_fiadoDelMes","_caixinhaDelMes","_ctasOrigenCaixinha"].map(sacarFuncion).join("\n")+"\n"+HTML.match(/var _FIADO_DESDE = "[^"]+";/)[0];
   const ctx={S:null, cm:null, rate:5};
   const api=new Function("ctx",
     "var S; var calcMesCompleto=function(){return ctx.cm;};"+
@@ -17318,6 +17320,111 @@ console.log("\nARREGLO 304 · temporadas del flyer");
      "los dos flyers pintan el saludo por la misma funcion");
   ok(/tm\.adornos==="stk"/.test(sacarFuncion("_flyFondoSVG")) && /_flyPegatinas\(tm, W, H\)/.test(sacarFuncion("_flyFondoSVG")),
      "el fondo pone las pegatinas de la temporada");
+}
+
+// ── ARREGLO 305 · Presupuesto: bolsas con tope dentro de Egresos ─────────────
+// Lo gastado sale de los egresos (no se anota dos veces), cada bolsa cuenta solo
+// los de su lista (empresa / hogar), el semáforo y el aviso salen de un sitio, y
+// la empresa no cambia.
+console.log("\nARREGLO 305 · presupuesto por bolsas");
+{
+  const src=["_bolsas","_bolsaPorId","_grupoBolsa","_normCat","_bolsaDeCmp","_cmpTipo","_bolsaDeEgreso","_montoEnMon",
+    "_gastoBolsas","_holguraFijo","_estadoBolsa","_resumenPresupuesto","_avisoTope"].map(sacarFuncion).join("\n");
+  const f2=(v)=>(Math.round((+v||0)*100)/100).toFixed(2).replace(".",",");
+  const filterByMes=(arr,mk)=>arr.filter(r=>{const p=String(r.d).split("/");return "20"+p[2]+"-"+p[1]===mk;});
+  const S={config:{bolsas:[
+      {id:"c1",nombre:"Comer en la calle",grupo:"hogar",tipo:"control",mon:"BRL",monto:200},
+      {id:"c2",nombre:"Salidas",grupo:"hogar",tipo:"control",mon:"BRL",monto:60,activa:false},
+      {id:"i1",nombre:"Internet",grupo:"hogar",tipo:"fijo",mon:"BRL",monto:150,cmps:["cmpI"]},
+      {id:"m1",nombre:"Recarga Movistar",grupo:"hogar",tipo:"fijo",mon:"VES",monto:6500},
+      {id:"k1",nombre:"Claude con IOF",grupo:"empresa",tipo:"fijo",mon:"BRL",monto:208,cmps:["cmpC","cmpIOF"]},
+      {id:"v1",nombre:"Cuidado personal",grupo:"hogar",tipo:"control",mon:"BRL",monto:80}]},
+    egresos:[
+      {id:1,d:"05/01/27",tipo:"empresa",pagada:true,cat:"CLAUDE",fromCompromiso:"cmpC",monto:203.78,mon:"BRL",usdt:36},
+      {id:2,d:"05/01/27",tipo:"empresa",pagada:true,cat:"IOF",fromCompromiso:"cmpIOF",monto:4.24,mon:"BRL",usdt:0.75},
+      {id:3,d:"06/01/27",tipo:"empresa",pagada:true,cat:"Comer en la calle",monto:999,mon:"BRL",usdt:170},
+      {id:4,d:"06/01/27",tipo:"empresa",pagada:true,cat:"Mercancía",fromArticulo:"a",monto:50,mon:"BRL",usdt:9}],
+    egresos_personales:[
+      {id:5,d:"03/01/27",pagada:true,bolsaId:"c1",cat:"Comer en la calle",monto:120,mon:"BRL",usdt:21},
+      {id:6,d:"04/01/27",pagada:true,cat:"COMER EN LA CALLE",monto:40,mon:"BRL",usdt:7},
+      {id:7,d:"04/01/27",pagada:false,bolsaId:"c1",monto:500,mon:"BRL",usdt:88},
+      {id:8,d:"28/12/26",pagada:true,bolsaId:"c1",monto:300,mon:"BRL",usdt:52},
+      {id:9,d:"07/01/27",pagada:true,bolsaId:"v1",monto:10,mon:"USDT",usdt:10},
+      {id:10,d:"07/01/27",pagada:true,bolsaId:"m1",monto:2,mon:"USDT",usdt:2},
+      {id:11,d:"08/01/27",pagada:true,cat:"FARMACIA",monto:30,mon:"BRL",usdt:5}]};
+  const G=new Function("S","f2","filterByMes","getRateToUsdt","_simMon",
+    src+"\nreturn {_gastoBolsas,_estadoBolsa,_resumenPresupuesto,_avisoTope,_cmpTipo,_bolsaPorId};")
+    (S,f2,filterByMes,(m)=>({BRL:5.5})[m]||null,(m)=>({BRL:"R$",VES:"Bs"})[m]||m);
+  const gb=G._gastoBolsas("2027-01");
+  ok(gb.porBolsa.c1.gastado===160, "lo gastado sale de los egresos pagados del mes: 120 por su bolsa + 40 por el nombre", gb.porBolsa.c1.gastado);
+  ok(gb.porBolsa.k1.gastado===208.02, "los dos pagos programados de Claude llenan su bolsa", gb.porBolsa.k1.gastado);
+  ok(gb.sinBolsa.empresa.cats["Comer en la calle"]===170,
+     "un gasto de la EMPRESA no llena una bolsa del hogar aunque se llame igual: queda sin bolsa", JSON.stringify(gb.sinBolsa.empresa));
+  ok(!gb.sinBolsa.empresa.cats["Mercancía"], "la mercancía no es gasto del mes (ARREGLO 143)");
+  ok(gb.porBolsa.v1.gastado===55, "un gasto en USDT se pasa a reales MULTIPLICANDO por la tasa", gb.porBolsa.v1.gastado);
+  ok(gb.porBolsa.m1.parcial===true && gb.porBolsa.m1.gastado===0, "sin tasa no se inventa: la bolsa queda parcial");
+  ok(gb.sinBolsa.hogar.cats.FARMACIA===5, "lo del hogar sin bolsa se dice aparte");
+  const st=(id,g)=>G._estadoBolsa(G._bolsaPorId(id),{gastado:g});
+  ok(st("c1",159).ico==="🟢" && st("c1",160).ico==="🟡" && st("c1",200).ico==="🟡" && st("c1",200.01).ico==="🔴",
+     "semáforo: verde, amarillo al 80 %, rojo al pasarse");
+  ok(st("k1",0).ico==="⏳" && st("k1",208.02).ico==="✅" && st("k1",230).ico==="🔴",
+     "un fijo: por pagar, pagado (el IOF no lo pone en rojo) y se pasó");
+  const r=G._resumenPresupuesto("2027-01",gb);
+  ok(r.lista.length===1 && r.lista[0].monto===280 && r.lista[0].gastado===215 && r.lista[0].queda===65,
+     "el número grande: solo las controlables del hogar activas (la pausada no cuenta)", JSON.stringify(r.lista));
+  ok(G._avisoTope(G._bolsaPorId("c1"),"2027-01",40)===null, "si cabe, no pregunta");
+  const av=G._avisoTope(G._bolsaPorId("c1"),"2027-01",60);
+  ok(av && /Te quedan R\$ 40,00/.test(av) && /este gasto es R\$ 60,00/.test(av) && /Te pasarías R\$ 20,00/.test(av),
+     "si se pasa, dice lo que queda, lo que cuesta y cuánto se pasaría", av);
+  ok(G._avisoTope(G._bolsaPorId("c2"),"2027-01",999)===null, "una bolsa pausada no avisa");
+  ok(G._cmpTipo({id:"cmpI",tipo:"empresa"})==="personal" && G._cmpTipo({id:"x",tipo:"empresa"})==="empresa",
+     "un pago programado en una bolsa del hogar se apunta como del hogar");
+
+  // Estructura: el formulario, el pago programado y la pantalla.
+  const se=sinComentarios(sacarFuncion("saveEg"));
+  ok(/if\(_bolsas\(\)\.length&&!_bol&&!f\._sinBolsa\)/.test(se), "con bolsas no se guarda un gasto sin elegir su bolsa");
+  const _qt=se.indexOf("if(_tope&&!confirm(_tope)) return;");
+  ok(se.indexOf("_avisoTope(")>-1 && _qt>-1 && _qt<se.indexOf("ajusteCuentaEgreso("),
+     "el aviso de tope pregunta, y ANTES de mover la cuenta");
+  ok(/if\(_bol\) e\.bolsaId=_bol\.id;/.test(se) && /tipo=_grupoBolsa\(_bol\)==="hogar"\?"personal":"empresa"/.test(se),
+     "el gasto guarda su bolsa y la bolsa decide la lista");
+  const pc=sinComentarios(sacarFuncion("pagarCompromiso"));
+  ok(/if\(_tipoCmp==="personal"\)\{ S\.egresos_personales=S\.egresos_personales\|\|\[\]; S\.egresos_personales\.push\(_egN\);/.test(pc),
+     "un pago programado del hogar va a la lista personal (no queda huérfano en la de la empresa)");
+  ok(/\["egresos","egresos_personales"\]\.forEach/.test(pc) && /S\.egresos\|\|\[\]\)\.concat\(S\.egresos_personales/.test(pc),
+     "deshacer y el control de duplicado miran las dos listas");
+  ok(pc.indexOf("_avisoTope(")>-1 && pc.indexOf("_avisoTope(")<pc.indexOf("ajusteCuentaEgreso(c.cuentaId,-"), "y avisa del tope antes de pagar");
+  ok(/_cmpTipo\(c\)!=="empresa"/.test(sacarFuncion("_cmpEmpPendientes")) && /_cmpTipo\(c\)==="empresa"/.test(sacarFuncion("_datosEgresosMes")),
+     "la caixinha y la foto del mes cuentan los pendientes de la empresa por el grupo de su bolsa");
+  const re=sinComentarios(sacarFuncion("rEgresos"));
+  ok(!/onclick='setTabPer\(\)'/.test(re) && !/onclick='setTabEmp\(\)'/.test(re) && /onclick='setTabGastos\(\)'/.test(re),
+     "Empresa y Personal son UNA pestaña");
+  ok(/egTab==="gastos"\?\s*_htmlCabPresupuesto\(mesKey,gb\)/.test(re) && /🏢 EMPRESA<\/div>"\+tabEmpresa\+/.test(re) && /🏠 HOGAR<\/div>"\+tabHogar\+/.test(re),
+     "el número grande arriba, la empresa y después el hogar");
+  ok(/💜 TU SUELDO, APARTADO/.test(re) && /id='eg-sueldo'/.test(re), "el sueldo sigue ahí, plegado dentro del hogar");
+  ok(/if\(egTab==="empresa"\|\|egTab==="personal"\) egTab="gastos";/.test(re), "lo guardado de antes cae en la pestaña nueva");
+  ok(/id='eg-form' style='display:"\+\(S\._verFormEg\?"block":"none"\)/.test(re) && /_htmlPlegarPagados\("emp"/.test(re) && /_htmlPlegarPagados\("hog"/.test(re),
+     "el formulario y las tablas de pagados nacen plegados");
+  ["_verSueldoEg","_verEditorBolsas","_pintarQuedaBolsaEg","_verFormEg","_verPagados"].forEach(function(fn){
+    ok(!/\bR\(\)/.test(sinComentarios(sacarFuncion(fn))), fn+" no repinta la pantalla (ARREGLO 32)");
+  });
+  ok(/_pintarQuedaBolsaEg/.test(sacarFuncion("chgMonto")), "al teclear el monto se ve lo que quedaría en la bolsa");
+  const pa=sinComentarios(sacarFuncion("pasarGastosAHogar"));
+  ok(/_marcarBorradoMerge\("egresos", e\.id\)/.test(pa) && /tipo:"personal"/.test(pa) && !/ajusteCuentaEgreso|FIFO|saldo\s*=/.test(pa),
+     "pasar al hogar deja marca de borrado y no mueve ningún saldo ni lote");
+  ok(/if\(!confirm\(/.test(pa) && pa.indexOf("confirm(")<pa.indexOf("S.egresos=("), "y pregunta antes, con los números");
+  ok(!/"bolsas"/.test((HTML.match(/DATA_KEYS\s*=\s*\[[^\]]*\]/)||[""])[0]), "las bolsas viajan dentro de config, sin clave nueva");
+  const fb=sinComentarios(sacarFuncion("_htmlFilaBolsa"));
+  ok(/var _lleno=st\.ico==="✅"\|\|st\.sePaso;/.test(fb) && /_lleno\?pend\.map\(function\(c\)\{\s*return "<button onclick='_marcarCmpPagado/.test(fb),
+     "con la bolsa ya pagada, el programado se marca (no se paga otra vez)");
+  const mcp=sinComentarios(sacarFuncion("_marcarCmpPagado"));
+  ok(/egresoId:null/.test(mcp) && !/ajusteCuentaEgreso|descontarFIFO|\.push\(/.test(mcp), "y marcarlo no crea egreso ni mueve dinero");
+  ok(/_marcarCmpPagado/.test(mcp) || /Tiene pago programado/.test(sacarFuncion("_htmlQuedaBolsaEg")), "el formulario avisa de que ese fijo tiene pago programado");
+  const ini=(HTML.match(/var _BOLSAS_INICIALES=\[[\s\S]*?\n\];/)||[""])[0];
+  ok((ini.match(/grupo:"hogar"/g)||[]).length===9 && (ini.match(/grupo:"empresa"/g)||[]).length===9,
+     "sus 18 bolsas: 9 del hogar y 9 de la empresa");
+  ok(/Cuota Cashea[^\n]*activa:false/.test(ini), "la Cuota Cashea nace pausada");
+  ok(/nombre:"Internet",\s*grupo:"hogar"/.test(ini) && /nombre:"Contador",\s*grupo:"empresa"/.test(ini), "Internet al hogar, el contador a la empresa");
 }
 
 console.log("\n" + (fallos ? "FALLARON " + fallos + " prueba(s)" : "Todo en orden."));
