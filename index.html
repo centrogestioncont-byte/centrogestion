@@ -3808,7 +3808,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20270102_v391";
+var APP_VERSION = "20270102_v392";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -6564,6 +6564,49 @@ function _adelantosSueldo(mesKey){
 // sin saber de dónde) y los adelantos. Lo leen las pantallas de lo personal,
 // para que "Gastado" y "Disponible" se puedan restar a mano.
 function _cuentaContraSueldo(e){ return !!e && e.pagada && (!e.cuentaId || _esAdelantoSueldo(e)); }
+
+// ARREGLO 307 · la distribución personal decía solo "$3,00". Sus palabras
+// (02/01/2027): "me está dando solo en $ mas no me dice cuánto equivale eso
+// en Bs ni en reales". Ahora cada categoría dice también su equivalente en
+// Bs y en R$.
+//
+// Cómo se calcula cada moneda, y por qué así: lo que se pagó EN esa moneda
+// va con su monto nativo (un pago de 3.000 Bs dice 3.000 Bs, no "2,69 × la
+// tasa de hoy", que daría otro número); lo que se pagó en otra moneda se
+// pasa desde su USDT guardado con getRateToUsdt(), que da cuántas unidades
+// vale un USDT — así que aquí se MULTIPLICA (USDT → moneda), que es el
+// camino contrario al de siempre. Si a una moneda le falta la tasa y hay
+// algo que convertir, no se inventa: esa moneda se marca "parcial".
+// Se calcula en UN sitio y lo leen las dos pantallas que dibujan la
+// distribución (Egresos y Mi gestión): calculado dos veces, un día dirían
+// cosas distintas (el 34,27 contra el 34,28).
+var _EQUIV_PER_MONEDAS=[{mon:"VES",pre:"Bs "},{mon:"BRL",pre:"R$ "}];
+function _equivCatPersonal(lista){
+  var out={};
+  (lista||[]).forEach(function(e){
+    var c=e.cat||"OTROS";
+    var o=out[c]||(out[c]={usdt:0,nat:{},otros:[]});
+    var u=parseFloat(e.usdt)||0, mon=e.mon||"BRL";
+    o.usdt+=u;
+    o.nat[mon]=(o.nat[mon]||0)+(parseFloat(e.monto)||0);
+    o.otros.push({mon:mon,usdt:u});
+  });
+  return out;
+}
+function _txtEquivPersonal(info){
+  if(!info) return "";
+  return _EQUIV_PER_MONEDAS.map(function(m){
+    var tot=info.nat[m.mon]||0, parcial=false;
+    var r=null, pedida=false;
+    info.otros.forEach(function(x){
+      if(x.mon===m.mon||!x.usdt) return;
+      if(!pedida){ r=getRateToUsdt(m.mon); pedida=true; }
+      if(!r||isNaN(r)||r<=0){ parcial=true; return; }
+      tot+=x.usdt*r;
+    });
+    return m.pre+f2(tot)+(parcial?" (parcial)":"");
+  }).join(" · ");
+}
 
 // ARREGLO 284 · el control: a dónde se fue la plata de la empresa. Sus
 // palabras: "quiero saber a dónde se fue el dinero". Se dibuja UNA vez y la
@@ -44459,6 +44502,7 @@ function rEgresos(){
   epMes.filter(_cuentaContraSueldo).forEach(function(e){var c=e.cat||"OTROS";catPerMap[c]=(catPerMap[c]||0)+(parseFloat(e.usdt)||0);});
   var catPerSort=Object.keys(catPerMap).sort(function(a,b){return catPerMap[b]-catPerMap[a];});
   var PER_COLORS=["var(--rol-ee)","var(--mal)","var(--mo3)","var(--mo3-j4)","var(--rj3-j3)"];
+  var catPerEq=_equivCatPersonal(epMes.filter(_cuentaContraSueldo));   // ARREGLO 307
 
   // ── Formulario ──
   var monAct=f.mon||"BRL";
@@ -44737,11 +44781,13 @@ function rEgresos(){
       "<div style='display:flex;flex-direction:column;gap:7px;margin-bottom:16px'>"+
       catPerSort.map(function(cat,i){
         var pct=epPag>0?Math.round(catPerMap[cat]/epPag*100):0;
-        return "<div style='display:flex;align-items:center;gap:8px'>"+
+        return "<div><div style='display:flex;align-items:center;gap:8px'>"+
           "<div style='font-size:11px;color:var(--tx2);text-align:right;flex-shrink:0;width:100px'>"+_escAud(cat)+"</div>"+
           "<div style='flex:1;background:var(--sup2g);border-radius:20px;height:8px;overflow:hidden'><div style='height:100%;border-radius:20px;background:"+PER_COLORS[i%5]+";width:"+pct+"%'></div></div>"+
-          "<div style='font-size:11px;font-weight:700;width:44px;text-align:right'>$"+f2(catPerMap[cat])+"</div>"+
-          "<div style='font-size:10.5px;color:var(--tx4);width:28px'>"+pct+"%</div></div>";
+          "<div style='font-size:11px;font-weight:700;min-width:44px;text-align:right'>$"+f2(catPerMap[cat])+"</div>"+
+          "<div style='font-size:10.5px;color:var(--tx4);width:28px'>"+pct+"%</div></div>"+
+          // ARREGLO 307: debajo, lo mismo en Bs y en R$.
+          "<div style='font-size:10.5px;color:var(--tx3);text-align:right;margin-top:2px'>"+_escAud(_txtEquivPersonal(catPerEq[cat]))+"</div></div>";
       }).join("")+"</div>":"<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:12px 0'>Sin gastos personales este mes</div>"))+
     (_pendHogarHtml?
       "<div style='background:var(--am6-j);border-radius:10px;padding:12px;margin:0 0 14px'>"+
@@ -44901,6 +44947,7 @@ function rMiGestion(){
   epMes.filter(_cuentaContraSueldo).forEach(function(e){var c=e.cat||"OTROS";catPerMap[c]=(catPerMap[c]||0)+(parseFloat(e.usdt)||0);});
   var catPerSort=Object.keys(catPerMap).sort(function(a,b){return catPerMap[b]-catPerMap[a];});
   var PER_COLORS=["var(--rol-ee)","var(--mal)","var(--mo3)","var(--mo3-j4)","var(--rj3-j3)"];
+  var catPerEq=_equivCatPersonal(epMes.filter(_cuentaContraSueldo));   // ARREGLO 307
   var mesLabel=getMesLabel(mesKey.split("-")[1],mesKey.split("-")[0]);
 
   return (
@@ -44935,11 +44982,13 @@ function rMiGestion(){
       "<div style='display:flex;flex-direction:column;gap:10px'>"+
       catPerSort.map(function(cat,i){
         var pct2=epPag>0?Math.round(catPerMap[cat]/epPag*100):0;
-        return "<div style='display:flex;align-items:center;gap:10px'>"+
+        return "<div><div style='display:flex;align-items:center;gap:10px'>"+
           "<div style='font-size:11px;color:var(--tx2);text-align:right;flex-shrink:0;width:120px'>"+cat+"</div>"+
           "<div style='flex:1;background:var(--sup2g);border-radius:20px;height:10px;overflow:hidden'><div style='height:100%;border-radius:20px;background:"+PER_COLORS[i%5]+";width:"+pct2+"%'></div></div>"+
-          "<div style='font-size:11px;font-weight:700;width:48px;text-align:right'>$"+f2(catPerMap[cat])+"</div>"+
-          "<div style='font-size:10px;color:var(--tx4);width:32px'>"+pct2+"%</div></div>";
+          "<div style='font-size:11px;font-weight:700;min-width:48px;text-align:right'>$"+f2(catPerMap[cat])+"</div>"+
+          "<div style='font-size:10px;color:var(--tx4);width:32px'>"+pct2+"%</div></div>"+
+          // ARREGLO 307: debajo, lo mismo en Bs y en R$.
+          "<div style='font-size:10.5px;color:var(--tx3);text-align:right;margin-top:2px'>"+_escAud(_txtEquivPersonal(catPerEq[cat]))+"</div></div>";
       }).join("")+"</div>":
       "<div style='text-align:center;color:var(--tx4c);font-size:12px;padding:24px 0'>Sin gastos personales este mes<br><br><small>Regístralos en Egresos → 👤 Personal</small></div>")+
     "</div>"+
