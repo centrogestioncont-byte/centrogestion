@@ -60,7 +60,7 @@ const CONSTANTES = ["_ADELANTO_DESDE", "_TARIFA_BANCO_VES", "_APROX_LS", "_COLCH
                     "PERMISOS_APP", "PERMISOS_POR_ROL", "PERMISO_DE_TAB",
                     "_CONFIG_PROHIBIDO", "_ETIQUETA_ROL"];
 
-const NECESARIAS = ["_esAdelantoSueldo", "_adelantosSueldo", "_cuentaContraSueldo", "_isoDeD", "getMesAnio", "filterByMes", "_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFueraDeRango", "_refrescarMetodoTx", "_autoMetodoTxPronto", "_htmlMetodoElegido", "_quienSoy", "r4", "f2", "td", "ds", "cfgMora", "_diasIso", "detalleMora", "moraPendiente",
+const NECESARIAS = ["_esAdelantoSueldo", "_adelantosSueldo", "_cuentaContraSueldo", "_isoDeD", "getMesAnio", "filterByMes", "_egresosHuerfanos", "moverEgresoAPersonal", "_tasaDelDiaFueraDeRango", "_refrescarMetodoTx", "_autoMetodoTxPronto", "_htmlMetodoElegido", "_quienSoy", "r4", "f2", "td", "ds", "cfgMora", "_diasIso", "detalleMora", "_moraFija", "_moraViva", "moraPendiente",
                     "congelarMora", "_sumarMeses", "_isoDeFecha", "calcularAmortizacion",
                     "tasaAnualEfectiva", "_periodDaysDe", "perfilRiesgoCliente",
                     "puntoEquilibrio", "tasaSugerida", "_conDiaDelMes",
@@ -16570,25 +16570,27 @@ console.log("\nARREGLO 271 · el precio de una mercancía prestada se corrige de
 }
 
 // ── ARREGLO 274 · resumen de lo que debe, para mandárselo al cliente ──
-console.log("\nARREGLO 274 · el resumen de lo que debe un cliente, en la moneda en que paga");
+console.log("\nARREGLO 274/306 · el resumen de lo que debe un cliente, con su formato");
 {
-  const fns=["_rsmPrOp","_nombrePrResumen","_rsmTasa","_rsmInv","_rsmTasaTxt","_rsmConv","_rsmFmt","_resumenDeudaPr",
-    "_rsmTotTxt","_rsmSumaT","_textoResumenDeudaPr","cuotasPendientesDe","_montoACobrar","_pasoRedondeoCobro",
-    "_fMontoCobro","_deudaCubierta","_diasIso","_isoDeDDMMAA","_ddmm","_simMon","_prActivosDeClave"];
+  const fns=["_rsmPrOp","_nombrePrResumen","_rsmTasa","_rsmInv","_rsmTasaPartes","_rsmTasaTxt","_rsmConv","_rsmFmt","_resumenDeudaPr",
+    "_rsmTotTxt","_rsmSumaT","_rsmLinea","_textoResumenDeudaPr","cuotasPendientesDe","_montoACobrar","_pasoRedondeoCobro",
+    "_fMontoCobro","_deudaCubierta","_diasIso","_isoDeDDMMAA","_ddmm","_simMon","_prActivosDeClave","_sinDibujitos",
+    "_cargosPendDeCliente","_saldoCargoCC","_recargoCobro","_recargoDecidido","_isoFechaCC","_isoMasDias","cfgMora"];
   const src=fns.map(sacarFuncion).join("\n")+"\nvar _SIM_MON={BRL:'R$',USD:'$',USDT:'USDT',VES:'Bs'};";
   const r2=x=>(Math.round(x*100)/100).toFixed(2).replace(".",",");
-  const mk=(mora)=>{
-    const S={prestamos:[
+  const mk=(mora,fijas,cobros)=>{
+    const S={config:{},cuentasCobrar:cobros||[],prestamos:[
       {id:1,desc:"ABEL FLORES",mon:"USDT",monto:199.08,notaDesc:"2DA COMPRA DE RELOJ",estado:"activo",
        cuotas:[{n:1,iso:"2026-10-05",monto:99.54},{n:2,iso:"2026-11-04",monto:99.54}],abonos:[{monto:192.16}],mora:{cobrada:2.16}},
       {id:2,desc:"ABEL FLORES",mon:"USD",monto:65,notaDesc:"PAGAR CREDITO DEL BANCO",estado:"activo",cuotas:[{n:1,iso:"2026-11-01",monto:65}],abonos:[]},
       {id:3,desc:"ABEL FLORES",mon:"BRL",monto:868.59,notaDesc:"",d:"02/11/26",estado:"activo",cuotas:[{n:1,iso:"2026-12-03",monto:868.59}],abonos:[]},
       {id:4,desc:"OTRO",mon:"BRL",monto:100,estado:"activo",cuotas:[{n:1,iso:"2026-11-01",monto:100}],abonos:[]}]};
     const tasas={"USDT>BRL":6,"USD>BRL":6,"BRL>USDT":1/6,"USD>USDT":1,"USDT>USD":1,"BRL>USD":1/6};
-    const env={S, td:()=>"2026-12-02", moraPendiente:p=>mora[p.id]||0, _tasaAutoPago:(a,b)=>tasas[a+">"+b]||null,
-      f2:r2, f0:x=>String(Math.round(x)), f4:x=>String(Math.round(x*10000)/10000).replace(".",",")};
+    const env={S, td:()=>"2026-12-02", moraPendiente:p=>mora[p.id]||0, _moraFija:p=>(fijas||{})[p.id]||null,
+      _tasaAutoPago:(a,b)=>tasas[a+">"+b]||null, _recargoPendDe:()=>0,
+      f2:r2, f0:x=>String(Math.round(x)), f4:x=>r2(x)};
     const n=Object.keys(env);
-    const api=new Function(...n, src+"\nreturn {op:_rsmPrOp, datos:_resumenDeudaPr, texto:_textoResumenDeudaPr};")(...n.map(k=>env[k]));
+    const api=new Function(...n, src+"\nreturn {op:_rsmPrOp, datos:_resumenDeudaPr, texto:_textoResumenDeudaPr, sin:_sinDibujitos};")(...n.map(k=>env[k]));
     return {S, api};
   };
   const C="ABEL FLORES";
@@ -16596,37 +16598,81 @@ console.log("\nARREGLO 274 · el resumen de lo que debe un cliente, en la moneda
   let o=api.op(C), d=api.datos(C), t=api.texto(C);
   ok(d.filas.length===3, "solo los préstamos activos de ese cliente", d.filas.length);
   ok(d.filas[0].id===2 && d.filas[1].id===1 && d.filas[2].id===3, "lo más atrasado primero");
-  ok(/\*VENCIDO\*[\s\S]*Pagar credito del banco[\s\S]*2da compra de reloj[\s\S]*\*POR VENCER\*[\s\S]*Préstamo del 02\/11/.test(t), "separa vencido y por vencer, con el nombre que ella le puso", t);
-  ok(/cuota 2, venció el 04\/11 \(28 días de atraso\)/.test(t) && /Debes USDT 6,92 \+ recargo por atraso USDT 0,27 = USDT 7,19/.test(t), "dice qué cuota venció, cuándo, y la mora sumada", t);
-  ok(/Total vencido: USDT 7,19 \+ \$ 67,64/.test(t), "cada uno en su moneda: no suma monedas distintas", t);
-  ok(!/[\u{1F300}-\u{1FAFF}☀-➿]/u.test(t), "sin emojis: wa.me los rompe (ARREGLO 267)");
+  ok(/^Hola Abel, te comparto el resumen de tu saldo pendiente:/.test(t), "saluda como ella", t);
+  ok(/📅 \*Pagar credito del banco\* \(01\/11 · 31 días de atraso\)\n\$ 65,00 \+ Recargo: \$ 2,64 = \$ 67,64/.test(t), "un bloque por deuda: qué, cuándo, días y la cuenta en una línea", t);
+  ok(/📅 \*2da compra de reloj - Cuota 2\* \(04\/11 · 28 días de atraso\)\nUSDT 6,92 \+ Recargo: USDT 0,27 = USDT 7,19/.test(t), "dice qué cuota venció", t);
+  ok(/\*TOTAL A PAGAR: USDT 7,19 \+ \$ 67,64\*/.test(t), "cada uno en su moneda: no suma monedas distintas", t);
+  ok(/Más adelante:\n\n🗓️ \*Préstamo del 02\/11\* \(vence el 03\/12\)\nR\$ 868,59/.test(t) && /\*Todo lo que debes:/.test(t), "lo por vencer va aparte y no entra en el total a pagar", t);
+  ok(/El recargo sigue sumando cada día/.test(t) && /¿Me confirmas qué día realizas el pago\?$/.test(t), "avisa que sube y pregunta el día", t);
   // Sin mora en uno: solo el mensaje.
   o.sinMora["2"]=true; t=api.texto(C);
-  ok(/Pagar credito del banco[^\n]*\n  Debes \$ 65,00\n/.test(t) && /Total vencido: USDT 7,19 \+ \$ 65,00/.test(t), "sin mora en ese préstamo: el mensaje no la cobra", t);
+  ok(/credito del banco\* \(01\/11 · 31 días de atraso\)\n\$ 65,00\n/.test(t) && /TOTAL A PAGAR: USDT 7,19 \+ \$ 65,00\*/.test(t), "sin mora en ese préstamo: el mensaje no la cobra", t);
   ok(S.prestamos[1].mora===undefined && S.prestamos[0].mora.cobrada===2.16, "y no toca la mora guardada en ningún préstamo");
   // Paga en reales.
   o.mon="BRL"; t=api.texto(C);
-  ok(/En R\$: R\$ 390/.test(t) && /En R\$: R\$ 44/.test(t) && /Total vencido: R\$ 434\*/.test(t), "en reales: cada línea convertida y redondeada hacia arriba, y el total es su suma", t);
-  ok(/Total de todo: R\$ 1302,59/.test(t.replace(/\./g,"")) , "el total de todo suma lo convertido y lo que ya era en reales", t);
-  ok(/Tasa usada: 1 USDT = 6 R\$ · 1 \$ = 6 R\$|Tasa usada: 1 \$ = 6 R\$ · 1 USDT = 6 R\$/.test(t), "dice a qué tasa convirtió", t);
+  ok(/\$ 65,00 = R\$ 390,00/.test(t) && /USDT 7,19 = R\$ 44,00/.test(t) && /TOTAL A PAGAR: R\$ 434,00\*/.test(t), "en reales: cada línea convertida y redondeada hacia arriba, y el total es su suma", t);
+  ok(/Todo lo que debes: R\$ 1302,59/.test(t.replace(/\./g,"")) , "el total de todo suma lo convertido y lo que ya era en reales", t);
+  ok(/\(Tasa ref\.: 1 USDT \/ 1 \$ = R\$ 6,00\)|\(Tasa ref\.: 1 \$ \/ 1 USDT = R\$ 6,00\)/.test(t), "la tasa como la escribe ella, juntando las monedas de la misma tasa", t);
   o.tasas["USD"]=5.5; t=api.texto(C);
-  ok(/En R\$: R\$ 358/.test(t), "la tasa escrita por ella manda", t);
+  ok(/\$ 65,00 = R\$ 358/.test(t) && /1 \$ = R\$ 5,50 · 1 USDT = R\$ 6,00|1 USDT = R\$ 6,00 · 1 \$ = R\$ 5,50/.test(t), "la tasa escrita por ella manda, y separa las que difieren", t);
   // Paga en USDT: la tasa se escribe como la dice ella.
   o.mon="USDT"; o.tasas={}; t=api.texto(C);
-  ok(/1 USDT = 6 R\$/.test(t) && !/1 R\$ = 0/.test(t), "la tasa sale como 1 USDT = 6 R$, nunca 1 R$ = 0,17 USDT", t);
+  ok(/1 USDT = R\$ 6,00/.test(t) && !/1 R\$ = 0/.test(t), "la tasa sale como 1 USDT = R$ 6,00, nunca 1 R$ = 0,17 USDT", t);
   // Fuera del mensaje.
   o.excl["3"]=true; t=api.texto(C);
-  ok(!/POR VENCER/.test(t) && !/Préstamo del 02\/11/.test(t), "un préstamo fuera del mensaje no sale ni suma", t);
+  ok(!/Más adelante/.test(t) && !/Préstamo del 02\/11/.test(t), "un préstamo fuera del mensaje no sale ni suma", t);
   // Sin tasa: la línea se queda en su moneda y no se esconde.
   ({S, api}=mk({})); o=api.op(C); o.mon="VES"; d=api.datos(C);
   ok(d.faltaTasa.length===3 && /USDT 6,92/.test(api.texto(C)), "sin tasa, cada línea se queda en su moneda", d.faltaTasa);
+  // ARREGLO 306 · recargo fijado: no dice que sube.
+  ({S, api}=mk({1:0,2:30.69},{2:{total:30.69,monto:30.69,iso:"2026-12-26"},1:{total:2.16,monto:0,iso:"2026-12-26"}}));
+  t=api.texto(C); d=api.datos(C);
+  ok(!/sigue sumando/.test(t) && /\$ 65,00 \+ Recargo: \$ 30,69/.test(t) && d.filas[0].fija, "con el recargo fijado no amenaza con que sube", t);
+  // ARREGLO 306 · lo de Por cobrar del mismo cliente entra y suma.
+  const cob=[{id:9,cliente:"abel  flores",concepto:"INICIAL DE TELÉFONO",monto:300,moneda:"BRL",estado:"pendiente",fecha:"20/12/26",abonos:[]},
+             {id:8,cliente:"ABEL FLORES",concepto:"YA COBRADO",monto:50,moneda:"BRL",estado:"cobrado",abonos:[]},
+             {id:7,cliente:"MECANICO DE ABEL",concepto:"DE OTRO",monto:80,moneda:"BRL",estado:"pendiente",abonos:[]}];
+  ({S, api}=mk({},null,cob)); o=api.op(C); o.mon="BRL"; t=api.texto(C);
+  ok(/🧾 \*Inicial de teléfono\*: R\$ 300,00/.test(t) && !/Ya cobrado/.test(t) && !/De otro/.test(t), "el cobro pendiente del mismo cliente entra en el mensaje (ni lo cobrado ni lo de otro)", t);
+  ok(/TOTAL A PAGAR: R\$ 732,00\*/.test(t), "y suma en el total a pagar (390 + 42 + 300)", t);
+  o.excl["c9"]=true; t=api.texto(C);
+  ok(!/Inicial de teléfono/.test(t) && /TOTAL A PAGAR: R\$ 432,00\*/.test(t), "y se puede sacar del mensaje", t);
+  // Abrir WhatsApp quita los dibujitos; Copiar los deja.
+  ok(!/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}\uFE0F]/u.test(api.sin(t)) && /📅/.test(t), "«Abrir WhatsApp» va sin dibujitos (wa.me los rompe) y el texto los lleva", api.sin(t));
+  ok(/encodeURIComponent\(_sinDibujitos\(txt\)\)/.test(sacarFuncion("_rsmPrWA")), "el botón de WhatsApp pasa por _sinDibujitos");
   // La pantalla.
   const pant=["_htmlResumenDeudaIn","_htmlRsmFilas","_rsmPrAbrir","_rsmPrMon","_rsmPrToggle","_rsmPrTasa","_rsmPrEdita","_rsmPrRehacer"].map(sacarFuncion).join("\n");
   ok(!/\bR\(\)/.test(sinComentarios(pant)), "ningún botón del resumen llama a R() (ARREGLO 32)");
   ok(/<textarea id='rsm-txt'[^>]*data-sin-mayusculas='1'/.test(HTML), "el texto no se pasa a MAYÚSCULAS al teclear");
   ok(/\(gA\?_htmlResumenDeudaPr\(clave\):""\)/.test(HTML), "el resumen sale en la ficha del cliente con préstamos activos");
   ok(/if\(o\.texto===null\|\|o\.texto===undefined\)\{\s*var t=document\.getElementById\("rsm-txt"\)/.test(sacarFuncion("_rsmPrTasa")), "lo que ella editó no lo pisa la tasa");
-  ok(!/creditCuentaRep|ajusteCuentaEgreso|saveData|p\.abonos\.push|\.mora\s*=/.test(sinComentarios(pant+sacarFuncion("_resumenDeudaPr")+sacarFuncion("_textoResumenDeudaPr"))), "no mueve dinero ni guarda nada");
+  ok(!/creditCuentaRep|ajusteCuentaEgreso|saveData|p\.abonos\.push|\.mora\s*=/.test(sinComentarios(pant+sacarFuncion("_resumenDeudaPr")+sacarFuncion("_textoResumenDeudaPr"))), "armar el mensaje no mueve dinero ni guarda nada");
+  ok(/fijarMoraPrest\(/.test(sacarFuncion("_htmlRsmFilas")), "el 📌 Fijar recargo sale en la fila del resumen");
+}
+
+// ── ARREGLO 306 · fijar el recargo de un préstamo ──
+console.log("\nARREGLO 306 · el recargo fijado ya no sube, y soltarlo lo devuelve");
+{
+  const src=["cfgMora","_diasIso","detalleMora","_moraFija","_moraViva","moraPendiente"].map(sacarFuncion).join("\n");
+  const S={config:{}};
+  const api=new Function("S","td",src+"\nreturn {mp:moraPendiente, viva:_moraViva};")(S,()=>"2026-12-26");
+  const p={id:1,mon:"BRL",monto:868.59,cuotas:[{n:1,iso:"2026-12-03",monto:868.59}],abonos:[]};
+  const v26=api.mp(p,"2026-12-26"), v10=api.mp(p,"2027-01-10");
+  ok(v10>v26+1, "sin fijar, la mora sube con los días", v26+" → "+v10);
+  p.moraFija={total:30.69,monto:30.69,iso:"2026-12-26"};
+  ok(api.mp(p,"2026-12-26")===30.69 && api.mp(p,"2027-03-01")===30.69, "fijada en 30,69 se queda en 30,69 aunque pasen los días");
+  p.mora={cobrada:10};
+  ok(api.mp(p,"2027-03-01")===20.69, "un cobro de la mora la baja desde lo fijado");
+  p.moraFija={total:10,monto:0,iso:"2026-12-26"};
+  ok(api.mp(p,"2027-03-01")===0, "fijada en 0 (con 10 ya cobrados): no pide nada");
+  delete p.moraFija;
+  ok(api.mp(p,"2027-01-10")===api.viva(p,"2027-01-10") && api.mp(p,"2027-01-10")>0, "soltarla la devuelve al cálculo de siempre");
+  const fj=sacarFuncion("fijarMoraPrest"), sl=sacarFuncion("soltarMoraPrest");
+  ok(!/ajusteCuentaEgreso|creditCuentaRep|consumirLotes|inventarioUsdt/.test(sinComentarios(fj+sl)), "fijar y soltar no mueven ninguna cuenta ni ningún lote");
+  ok(/p\.moraFija=\{total:Math\.round\(\(v\+cob\)\*100\)\/100/.test(fj), "lo fijado lleva dentro lo ya cobrado, para que un cobro después lo baje");
+  ok(/if\(r===null\) return;/.test(fj) && /No entendí el monto\. No cambié nada/.test(fj), "cancelar o escribir mal no cambia nada");
+  ok(!/_moraFija/.test(sacarFuncion("detalleMora")), "detalleMora no mira lo fijado: los días de atraso siguen contando para el riesgo");
+  ok(/_htmlMoraFija\(p\)\+/.test(HTML), "la ficha del préstamo enseña el 📌");
 }
 
 // ── ARREGLO 275 · bajar el precio de una mercancía ya abonada ──

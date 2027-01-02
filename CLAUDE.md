@@ -8120,3 +8120,38 @@ dos veces"*. Egresos pasa a ser UNA pestaña (🧾 Gastos del mes): el número g
   bolsas, por su id y sin `R()`; lo abierto vive en `S`. El ＋ de cada bolsa abre
   el formulario con esa bolsa puesta.
 - **La imagen del mes** lleva el hogar debajo de la empresa, con sus bolsas.
+
+---
+
+## El recargo de un préstamo se puede FIJAR (ARREGLO 306)
+
+Sus palabras del 02/01, con el resumen de Abel ya mandado: *"ya le quiero
+cerrar el cobro en estos montos y creo que la aplicación sigue corriendo
+mientras no pague"*. Corría: la mora subía cada día y lo que la app pedía al
+cobrar ya no era lo prometido.
+
+- **📌 Fijar recargo** (en la ficha del préstamo y en la fila del resumen):
+  ella escribe el monto (viene relleno con el de hoy; 0 = sin recargo) y desde
+  ahí no sube. Vive en `p.moraFija = {total, monto, iso, ts, viva}`, dentro del
+  préstamo: viaja con su `_mod`, sin clave nueva en el servidor.
+- **`total` = lo escrito + lo ya cobrado al fijar**, así un cobro posterior de
+  la mora la baja como a la viva.
+- **`moraPendiente()` es la única puerta** (ficha, abono, 💰 Cobrar, Recordar,
+  resumen). `_moraViva()` da el cálculo de siempre. **`detalleMora()` no mira lo
+  fijado**: los días de atraso siguen contando para el riesgo.
+- **Soltar** lo devuelve al cálculo como si nunca se hubiera fijado, y lo dice.
+- No mueve cuentas ni lotes.
+
+### El resumen de lo que debe, con SU formato
+
+Rehecho con la forma del mensaje que ella le mandó a Abel: un bloque por deuda
+(📅 *nombre* (dd/mm · N días de atraso) y la cuenta en una línea "R$ 868,59 +
+Recargo: R$ 30,69 = R$ 899,28"), un solo *TOTAL A PAGAR* y "(Tasa ref.: 1 $ /
+1 USDT = R$ 5,70)".
+
+- **Lo de Por cobrar del mismo cliente entra** (🧾), con `_saldoCargoCC` y
+  `_recargoCobro`, los de esa pantalla.
+- **Lo por vencer NO entra en el TOTAL A PAGAR**: va debajo con su total.
+- **"El recargo sigue sumando" solo si es verdad**: con todo fijado no sale.
+- **Los dibujitos van al copiar; «Abrir WhatsApp» los quita** (`_sinDibujitos`),
+  porque wa.me los rompe (ARREGLO 267).
