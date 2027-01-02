@@ -3808,7 +3808,7 @@ setInterval(_checkAppUpdate,5*60*1000);
 // cambia y este número no.
 // Si la versión local no coincide, el nuevo archivo SIEMPRE carga desde Firebase,
 // garantizando que los datos nunca se pierdan al actualizar el sistema.
-var APP_VERSION = "20270101_v390";
+var APP_VERSION = "20270102_v391";
 console.log("Centro de Gestión · versión "+APP_VERSION);
 
 // ══════════════════════════════════════════════════════════════════════
@@ -18008,10 +18008,76 @@ function detalleMora(p,hoyIso){
   return out;
 }
 // Mora que todavia esta por cobrar = devengada − ya cobrada.
-function moraPendiente(p,hoyIso){
+//
+// ARREGLO 306 · y si ella FIJÓ el recargo, manda lo fijado. Sus palabras del
+// 02/01, con el resumen de Abel ya mandado: "ya le quiero cerrar el cobro en
+// estos montos y creo que la aplicación sigue corriendo mientras no pague".
+// Corría: la mora subía cada día y lo que la app le pedía al cobrar ya no era
+// lo que le había prometido al cliente.
+//  · Se guarda DENTRO del préstamo (p.moraFija), así viaja con su _mod y no
+//    hace falta una clave nueva que dar de alta en el servidor.
+//  · total = lo que ella escribió + lo ya cobrado al fijarlo. Así un cobro
+//    posterior de la mora la baja, como a la viva.
+//  · Es la ÚNICA puerta: la leen la ficha, el abono, el 💰 Cobrar, el
+//    Recordar y el resumen. Fijado en cada sitio, uno se quedaría corriendo.
+//  · detalleMora() NO lo mira, a propósito: los días de atraso siguen siendo
+//    reales para el riesgo del cliente y el punto de equilibrio.
+function _moraFija(p){
+  var f=p&&p.moraFija;
+  return (f&&isFinite(parseFloat(f.total)))?f:null;
+}
+function _moraViva(p,hoyIso){
   var dev=detalleMora(p,hoyIso).total;
   var cob=parseFloat((p.mora&&p.mora.cobrada)||0)||0;
   return Math.max(0,Math.round((dev-cob)*100)/100);
+}
+function moraPendiente(p,hoyIso){
+  var f=_moraFija(p);
+  if(f){
+    var cob=parseFloat((p.mora&&p.mora.cobrada)||0)||0;
+    return Math.max(0,Math.round(((parseFloat(f.total)||0)-cob)*100)/100);
+  }
+  return _moraViva(p,hoyIso);
+}
+// Fijar y soltar. No mueven ninguna cuenta ni ningún lote: solo deciden cuánto
+// recargo se le pide. Son un toque de botón, no un campo bajo el dedo, así que
+// aquí sí se repinta con R().
+function fijarMoraPrest(id){
+  var p=(S.prestamos||[]).find(function(x){return String(x.id)===String(id);});
+  if(!p) return;
+  var mon=p.mon||"USDT", viva=_moraViva(p), act=moraPendiente(p);
+  var r=prompt("Recargo que le vas a cobrar a "+p.desc+" por «"+_nombrePrResumen(p)+"», en "+_simMon(mon)+".\n\n"+
+    "Hoy la app calcula "+_simMon(mon)+" "+f2(viva)+". Desde que lo fijes ya no sube más, aunque pasen los días.\n"+
+    "0 = sin recargo.",_comaCab(String(act)));
+  if(r===null) return;
+  var v=_num(String(r).trim()===""?"0":r);
+  if(v===null||!(v>=0)){ alert("No entendí el monto. No cambié nada."); return; }
+  var cob=parseFloat((p.mora&&p.mora.cobrada)||0)||0;
+  p.moraFija={total:Math.round((v+cob)*100)/100, monto:Math.round(v*100)/100, iso:td(), ts:Date.now(), viva:viva};
+  logAudit("MORA_FIJA","Fijó el recargo de "+p.desc+" («"+_nombrePrResumen(p)+"») en "+f2(v)+" "+mon+" (la app calculaba "+f2(viva)+")");
+  saveData(); R();
+}
+function soltarMoraPrest(id){
+  var p=(S.prestamos||[]).find(function(x){return String(x.id)===String(id);});
+  if(!p||!_moraFija(p)) return;
+  var mon=p.mon||"USDT", viva=_moraViva(p);
+  if(!confirm("¿Soltar el recargo de «"+_nombrePrResumen(p)+"»?\n\n"+
+    "Vuelve a correr como si nunca se hubiera fijado: hoy serían "+_simMon(mon)+" "+f2(viva)+" en vez de "+_simMon(mon)+" "+f2(moraPendiente(p))+".")) return;
+  delete p.moraFija;
+  logAudit("MORA_FIJA","Soltó el recargo de "+p.desc+" («"+_nombrePrResumen(p)+"»): vuelve a correr ("+f2(viva)+" "+mon+")");
+  saveData(); R();
+}
+// La línea de la ficha: sale si hay recargo corriendo o si ya está fijado.
+function _htmlMoraFija(p){
+  var f=_moraFija(p), viva=_moraViva(p), mon=_simMon(p.mon||"USDT"), id=_jsAttr(String(p.id));
+  if(!f&&viva<=0.009) return "";
+  var b=function(txt,fn){return "<button class='bk-btn ghost' style='padding:5px 10px;font-size:11.5px' onclick='"+fn+"(\""+id+"\")'>"+txt+"</button>";};
+  if(f) return "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin:6px 0;padding:8px 10px;border:1px dashed var(--ln);border-radius:9px'>"+
+    "<span>📌 Recargo fijado el "+_ddmm(f.iso)+" en <b>"+mon+" "+f2(f.monto)+"</b> · ya no sube"+
+      (moraPendiente(p)+0.009<(parseFloat(f.monto)||0)?" · quedan "+mon+" "+f2(moraPendiente(p)):"")+"</span>"+
+    "<span style='display:flex;gap:6px'>"+b("Cambiar","fijarMoraPrest")+b("Soltar","soltarMoraPrest")+"</span></div>";
+  return "<div style='display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px;margin:6px 0;color:var(--tx3)'>"+
+    "<span>El recargo sube cada día mientras no pague.</span>"+b("📌 Fijar recargo","fijarMoraPrest")+"</div>";
 }
 // Congela la mora devengada hasta hoy para que no se evapore cuando el
 // cliente salde la cuota atrasada. Se llama justo antes de tocar abonos.
@@ -42899,11 +42965,18 @@ function _rsmInv(o,mon){
   var a=_tasaAutoPago(mon,o.mon);
   return a>0 ? a<1 : false;
 }
-function _rsmTasaTxt(o,mon){
+// ARREGLO 306 · escrita como la escribe ella en el mensaje: "1 USDT = R$ 5,70".
+// Devuelve las dos mitades para poder juntar las monedas que van a la misma
+// tasa ("1 $ / 1 USDT = R$ 5,70"), como hizo ella con Abel.
+function _rsmTasaPartes(o,mon){
   var t=_rsmTasa(o,mon);
-  if(!(t>0)) return "";
-  return _rsmInv(o,mon) ? "1 "+_simMon(o.mon)+" = "+f4(1/t)+" "+_simMon(mon)
-                        : "1 "+_simMon(mon)+" = "+f4(t)+" "+_simMon(o.mon);
+  if(!(t>0)) return null;
+  return _rsmInv(o,mon) ? {izq:"1 "+_simMon(o.mon), der:_simMon(mon)+" "+f4(1/t)}
+                        : {izq:"1 "+_simMon(mon), der:_simMon(o.mon)+" "+f4(t)};
+}
+function _rsmTasaTxt(o,mon){
+  var x=_rsmTasaPartes(o,mon);
+  return x?x.izq+" = "+x.der:"";
 }
 function _rsmConv(v,mon,o){
   if(!(v>0.009)) return {v:0,mon:(o.mon||mon),conv:false};
@@ -42912,8 +42985,10 @@ function _rsmConv(v,mon,o){
   if(!(t>0)) return {v:Math.round(v*100)/100,mon:mon,conv:false,sinTasa:true};
   return {v:_montoACobrar(v,t,o.mon,0),mon:o.mon,conv:true};
 }
+// ARREGLO 306 · con sus céntimos siempre ("R$ 371,00", como en su mensaje). El
+// monto ya va redondeado hacia arriba por _montoACobrar: aquí solo se escribe.
 function _rsmFmt(x){
-  return _simMon(x.mon)+" "+(x.conv?_fMontoCobro(x.v,x.mon):f2(x.v));
+  return _simMon(x.mon)+" "+f2(x.v);
 }
 // Los datos, en UN sitio: los leen la lista de la pantalla y el texto.
 function _resumenDeudaPr(clave,hoyIso){
@@ -42942,9 +43017,10 @@ function _resumenDeudaPr(clave,hoyIso){
     var sum=function(l){return Math.round(l.reduce(function(s,x){return s+x.falta;},0)*100)/100;};
     var mora=moraPendiente(p,hoy);
     var sinMora=!!o.sinMora[String(p.id)];
-    var f={id:p.id,nombre:_nombrePrResumen(p),mon:mon,venc:venc,porV:porV,
+    var f={id:p.id,tipo:"p",nombre:_nombrePrResumen(p),mon:mon,venc:venc,porV:porV,
       vencido:sum(venc),porVencer:sum(porV),mora:mora,sinMora:sinMora,
       moraUsa:sinMora?0:mora,numCuotas:(p.cuotas||[]).length,
+      fija:(typeof _moraFija==="function")?_moraFija(p):null,
       incluido:!o.excl[String(p.id)]};
     f.primerIso=(venc[0]||porV[0]||{}).iso||"9999";
     if(f.incluido){
@@ -42958,13 +43034,41 @@ function _resumenDeudaPr(clave,hoyIso){
   });
   // Lo más atrasado primero: es lo que él tiene que leer antes.
   out.filas.sort(function(a,b){ return a.primerIso<b.primerIso?-1:a.primerIso>b.primerIso?1:0; });
+  // ARREGLO 306 · y lo que tiene en Por cobrar, detrás. Con Abel el «Inicial
+  // de teléfono» estaba ahí y ella lo tuvo que escribir a mano en el mensaje.
+  // El saldo sale de _saldoCargoCC y el recargo de _recargoCobro, los de la
+  // pantalla de Por cobrar: calculados aquí aparte, un día dirían otra cosa.
+  if(typeof _cargosPendDeCliente==="function"){
+    _cargosPendDeCliente(clave).forEach(function(c){
+      var saldo=_saldoCargoCC(c);
+      var rc=_recargoCobro(c,hoy);
+      var rec=Math.round((((rc.hay&&!rc.bloqueado)?rc.total:0)+(typeof _recargoPendDe==="function"?_recargoPendDe(c):0))*100)/100;
+      if(saldo<=0.009&&rec<=0.009) return;
+      var id="c"+c.id, mon=c.moneda||c.mon||"BRL";
+      var n=String(c.concepto||"").trim().replace(/\s+/g," ");
+      var iso=_isoDeDDMMAA(c.fecha);
+      n=n?n.charAt(0).toUpperCase()+n.slice(1).toLowerCase():"Cobro del "+(iso?_ddmm(iso):(c.fecha||""));
+      var sinMora=!!o.sinMora[id];
+      var f={id:id,tipo:"c",nombre:n,mon:mon,venc:[],porV:[],vencido:saldo,porVencer:0,
+        mora:rec,sinMora:sinMora,moraUsa:sinMora?0:rec,numCuotas:1,fija:null,
+        fp:rc.fp,dias:(rc.fp&&rc.dias>0)?rc.dias:0,incluido:!o.excl[id]};
+      if(f.incluido){
+        if(out.monedas.indexOf(mon)<0) out.monedas.push(mon);
+        f.cV=_rsmConv(f.vencido+f.moraUsa,mon,o);
+        f.cP=_rsmConv(0,mon,o);
+        if(f.cV.sinTasa&&out.faltaTasa.indexOf(mon)<0) out.faltaTasa.push(mon);
+        add(out.totV,f.cV);
+      }
+      out.filas.push(f);
+    });
+  }
   return out;
 }
 function _rsmTotTxt(t,o){
   var ks=Object.keys(t).filter(function(m){return t[m]>0.009;});
   return ks.map(function(m){
     var v=Math.round(t[m]*100)/100;
-    return _simMon(m)+" "+((o.mon===m)?_fMontoCobro(v,m):f2(v));
+    return _simMon(m)+" "+f2(v);
   }).join(" + ");
 }
 function _rsmSumaT(a,b){
@@ -42972,65 +43076,78 @@ function _rsmSumaT(a,b){
   [a,b].forEach(function(t){ Object.keys(t).forEach(function(m){ r[m]=(r[m]||0)+t[m]; }); });
   return r;
 }
-// El texto que se le manda. Escrito para él, no para ella (ARREGLO 92): qué
-// venció y cuándo, cuánto es, y el total que tiene que pasar.
+// El texto que se le manda. Escrito para él, no para ella (ARREGLO 92).
+//
+// ARREGLO 306 · con la forma del mensaje que ella le mandó a Abel el 26/12: un
+// bloque por deuda —qué es, de cuándo, cuántos días de atraso— y debajo la
+// cuenta entera en una línea ("R$ 868,59 + Recargo: R$ 30,69 = R$ 899,28"), un
+// solo TOTAL A PAGAR y la tasa. Antes lo partía en VENCIDO / POR VENCER y ella
+// lo tuvo que rehacer por fuera.
+//  · Los dibujitos (📅 🧾 🗓️) van en el texto y en «Copiar». «Abrir WhatsApp»
+//    los quita: wa.me los convierte en "�" (ARREGLO 267).
+//  · "Sigue sumando recargo cada día" solo si es verdad: con el recargo fijado
+//    (📌) ya no sube, y decirlo sería amenazar con algo que no pasa.
+//  · Lo POR VENCER no entra en el TOTAL A PAGAR: no se le cobra hoy. Va debajo,
+//    con su propio total.
+function _rsmLinea(base,rec,mon,conv){
+  var m=_simMon(mon), l="";
+  if(base>0.009&&rec>0.009) l=m+" "+f2(base)+" + Recargo: "+m+" "+f2(rec)+" = "+m+" "+f2(Math.round((base+rec)*100)/100);
+  else if(rec>0.009) l="Recargo: "+m+" "+f2(rec);
+  else l=m+" "+f2(base);
+  if(conv&&conv.conv) l+=" = "+_rsmFmt(conv);
+  return l;
+}
 function _textoResumenDeudaPr(clave,hoyIso){
   var o=_rsmPrOp(clave), d=_resumenDeudaPr(clave,hoyIso);
   var fs=d.filas.filter(function(f){return f.incluido;});
   if(!fs.length) return "";
   var pila=String(d.nombre).split(" ")[0]||d.nombre;
   pila=pila.charAt(0).toUpperCase()+pila.slice(1).toLowerCase();
-  var L=["Hola "+pila+", te paso el resumen de lo que tienes pendiente conmigo:"];
-  var vs=fs.filter(function(f){return f.vencido>0.009||f.moraUsa>0.009;});
-  var pv=fs.filter(function(f){return f.porVencer>0.009;});
-  var hayMora=false;
-  if(vs.length){
-    L.push("","*VENCIDO*");
-    vs.forEach(function(f){
-      var mon=_simMon(f.mon), cu=f.venc;
-      var cuando="";
-      if(cu.length===1) cuando=(f.numCuotas>1?"cuota "+cu[0].n+", ":"")+"venció el "+_ddmm(cu[0].iso)+" ("+cu[0].dias+" día"+(cu[0].dias===1?"":"s")+" de atraso)";
-      else if(cu.length>1) cuando="cuotas "+cu.map(function(x){return x.n;}).join(" y ")+", vencidas desde el "+_ddmm(cu[0].iso)+" ("+cu[0].dias+" días de atraso)";
-      else cuando="recargo por atraso pendiente";
-      var l="- "+f.nombre+": "+cuando+".";
-      if(f.vencido>0.009&&f.moraUsa>0.009){
-        hayMora=true;
-        l+="\n  Debes "+mon+" "+f2(f.vencido)+" + recargo por atraso "+mon+" "+f2(f.moraUsa)+" = "+mon+" "+f2(Math.round((f.vencido+f.moraUsa)*100)/100);
-      } else if(f.moraUsa>0.009){
-        hayMora=true;
-        l+="\n  Recargo por atraso: "+mon+" "+f2(f.moraUsa);
-      } else {
-        l+="\n  Debes "+mon+" "+f2(f.vencido);
-      }
-      if(f.cV.conv) l+="\n  En "+_simMon(f.cV.mon)+": "+_rsmFmt(f.cV);
-      L.push(l);
-    });
-    L.push("*Total vencido: "+_rsmTotTxt(d.totV,o)+"*");
-  }
+  var L=["Hola "+pila+", te comparto el resumen de tu saldo pendiente:"];
+  var dia=function(n){return n+" día"+(n===1?"":"s")+" de atraso";};
+  var vs=fs.filter(function(f){return f.tipo!=="c"&&(f.vencido>0.009||f.moraUsa>0.009);});
+  var cs=fs.filter(function(f){return f.tipo==="c";});
+  var pv=fs.filter(function(f){return f.tipo!=="c"&&f.porVencer>0.009;});
+  var sube=false;
+  vs.forEach(function(f){
+    var cu=f.venc, tit=f.nombre, par;
+    if(cu.length===1){ if(f.numCuotas>1) tit+=" - Cuota "+cu[0].n; par="("+_ddmm(cu[0].iso)+" · "+dia(cu[0].dias)+")"; }
+    else if(cu.length>1){ tit+=" - Cuotas "+cu.map(function(x){return x.n;}).join(" y "); par="(desde el "+_ddmm(cu[0].iso)+" · "+dia(cu[0].dias)+")"; }
+    else par="(recargo por atraso pendiente)";
+    if(f.moraUsa>0.009&&!f.fija) sube=true;
+    L.push("","📅 *"+tit+"* "+par,_rsmLinea(f.vencido,f.moraUsa,f.mon,f.cV));
+  });
+  cs.forEach(function(f){
+    if(f.moraUsa>0.009) sube=true;
+    var par=(f.dias>0)?" ("+_ddmm(f.fp)+" · "+dia(f.dias)+")":"";
+    L.push("","🧾 *"+f.nombre+"*"+par+": "+_rsmLinea(f.vencido,f.moraUsa,f.mon,f.cV));
+  });
+  if(vs.length||cs.length) L.push("","*TOTAL A PAGAR: "+_rsmTotTxt(d.totV,o)+"*");
   if(pv.length){
-    L.push("","*POR VENCER*");
+    L.push("",(vs.length||cs.length)?"Más adelante:":"Por vencer:");
     pv.forEach(function(f){
-      var mon=_simMon(f.mon), cu=f.porV;
-      var l="- "+f.nombre+": "+mon+" "+f2(f.porVencer);
-      if(cu.length===1&&cu[0].iso) l+=", vence el "+_ddmm(cu[0].iso);
-      else if(cu.length>1) l+=" en "+cu.length+" cuotas, la próxima el "+_ddmm(cu[0].iso)+" ("+mon+" "+f2(cu[0].falta)+")";
-      else l+=" (sin fecha fija)";
-      if(f.cP.conv) l+="\n  En "+_simMon(f.cP.mon)+": "+_rsmFmt(f.cP);
-      L.push(l);
+      var cu=f.porV, par;
+      if(cu.length===1&&cu[0].iso) par="(vence el "+_ddmm(cu[0].iso)+")";
+      else if(cu.length>1) par="("+cu.length+" cuotas, la próxima el "+_ddmm(cu[0].iso)+" por "+_simMon(f.mon)+" "+f2(cu[0].falta)+")";
+      else par="(sin fecha fija)";
+      L.push("","🗓️ *"+f.nombre+"* "+par,_rsmLinea(f.porVencer,0,f.mon,f.cP));
     });
-    L.push("*Total por vencer: "+_rsmTotTxt(d.totP,o)+"*");
+    L.push("",(vs.length||cs.length)?"*Todo lo que debes: "+_rsmTotTxt(_rsmSumaT(d.totV,d.totP),o)+"*":"*TOTAL POR VENCER: "+_rsmTotTxt(d.totP,o)+"*");
   }
-  if(vs.length&&pv.length) L.push("","*Total de todo: "+_rsmTotTxt(_rsmSumaT(d.totV,d.totP),o)+"*");
   // Las tasas usadas, escritas enteras: un monto convertido sin decir a qué
   // tasa es lo que hace que el cliente pregunte "¿y esto de dónde sale?".
   if(o.mon){
-    var ts=d.monedas.filter(function(m){return m!==o.mon && d.faltaTasa.indexOf(m)<0;})
-      .map(function(m){return _rsmTasaTxt(o,m);});
-    if(ts.length) L.push("","Tasa usada: "+ts.join(" · "));
+    var grupos={}, orden=[];
+    d.monedas.filter(function(m){return m!==o.mon && d.faltaTasa.indexOf(m)<0;}).forEach(function(m){
+      var x=_rsmTasaPartes(o,m); if(!x) return;
+      if(!grupos[x.der]){ grupos[x.der]=[]; orden.push(x.der); }
+      grupos[x.der].push(x.izq);
+    });
+    if(orden.length) L.push("","(Tasa ref.: "+orden.map(function(k){return grupos[k].join(" / ")+" = "+k;}).join(" · ")+")");
   }
   L.push("");
-  if(vs.length) L.push(hayMora?"Lo vencido sigue sumando recargo cada día, así que conviene pagarlo lo más pronto posible.":"Lo vencido conviene pagarlo lo más pronto posible para evitar recargos.");
-  L.push("¿Me confirmas qué día lo pasas?");
+  if(sube) L.push("El recargo sigue sumando cada día, así que conviene pagarlo lo más pronto posible.");
+  L.push("¿Me confirmas qué día realizas el pago?");
   return L.join("\n");
 }
 // ── La pantalla ──────────────────────────────────────────────────────────
@@ -43079,7 +43196,7 @@ function _htmlResumenDeudaIn(clave){
       "<button class='pr-bsec' style='flex:1' onclick='_rsmPrCopiar()'>📋 Copiar</button>"+
       "<button class='pr-bpri' style='flex:2' onclick='_rsmPrWA()'>Abrir WhatsApp</button>"+
     "</div>"+
-    "<div style='font-size:10.5px;color:var(--tx3);margin-top:6px'>Esto solo arma el mensaje: no registra ningún pago ni cambia la mora de ningún préstamo.</div>";
+    "<div style='font-size:10.5px;color:var(--tx3);margin-top:6px'>Copiar y mandar no registra ningún pago. «📌 Fijar recargo» sí cambia lo que la app le pide a ese préstamo. Los dibujitos salen al copiar; «Abrir WhatsApp» los quita porque ahí se rompen.</div>";
   return h;
 }
 function _htmlRsmNota(clave){
@@ -43096,11 +43213,13 @@ function _htmlRsmFilas(clave,d){
   };
   return d.filas.map(function(f){
     var mon=_simMon(f.mon), id=String(f.id);
-    var est=f.venc.length
+    var est=f.tipo==="c"
+      ? "<span style='color:var(--tx3)'>Por cobrar"+(f.dias>0?" · "+f.dias+" día"+(f.dias===1?"":"s")+" de atraso":"")+"</span>"
+      : f.venc.length
       ? "<span style='color:var(--mal);font-weight:800'>Vencido "+f.venc[0].dias+" día"+(f.venc[0].dias===1?"":"s")+"</span>"
       : (f.porV[0]&&f.porV[0].iso?"<span style='color:var(--tx3)'>Vence el "+_ddmm(f.porV[0].iso)+"</span>":"<span style='color:var(--tx3)'>Sin fecha</span>");
     var montos=[];
-    if(f.vencido>0.009) montos.push("vencido "+mon+" "+f2(f.vencido));
+    if(f.vencido>0.009) montos.push((f.tipo==="c"?"debe ":"vencido ")+mon+" "+f2(f.vencido));
     if(f.porVencer>0.009) montos.push("por vencer "+mon+" "+f2(f.porVencer));
     var conv=f.incluido&&((f.cV&&f.cV.conv)||(f.cP&&f.cP.conv))
       ? " · <b>"+[f.cV&&f.cV.conv?_rsmFmt(f.cV):"",f.cP&&f.cP.conv?_rsmFmt(f.cP):""].filter(Boolean).join(" + ")+"</b>" : "";
@@ -43108,11 +43227,16 @@ function _htmlRsmFilas(clave,d){
     return "<div style='border-top:1px solid var(--ln);padding:9px 0;"+(f.incluido?"":"opacity:.55")+"'>"+
       "<div style='display:flex;justify-content:space-between;gap:8px;font-size:12.5px'><b>"+_escAud(f.nombre)+"</b>"+est+"</div>"+
       "<div style='font-size:12px;color:var(--tx2);margin-top:2px'>"+montos.join(" · ")+conv+"</div>"+
-      (f.mora>0.009?"<div style='font-size:12px;margin-top:2px;color:"+(f.sinMora?"var(--tx3)":"var(--am2)")+"'>Mora "+mon+" "+f2(f.mora)+(f.sinMora?" · no va en el mensaje":"")+"</div>":"")+
+      (f.fija?"<div style='font-size:12px;margin-top:2px;color:var(--ok)'>📌 Recargo fijado en "+mon+" "+f2(f.fija.monto)+" · ya no sube"+(f.sinMora?" · no va en el mensaje":"")+"</div>":
+      f.mora>0.009?"<div style='font-size:12px;margin-top:2px;color:"+(f.sinMora?"var(--tx3)":"var(--am2)")+"'>"+(f.tipo==="c"?"Recargo ":"Mora ")+mon+" "+f2(f.mora)+(f.tipo==="c"?" · hoy":" · sube cada día")+(f.sinMora?" · no va en el mensaje":"")+"</div>":"")+
       sinT+
       "<div style='display:flex;gap:6px;margin-top:6px;flex-wrap:wrap'>"+
         btn(f.incluido,f.incluido?"✓ En el mensaje":"Fuera del mensaje","_rsmPrToggle(\""+ca+"\",\"excl\",\""+_jsAttr(id)+"\")")+
         (f.mora>0.009?btn(!f.sinMora,f.sinMora?"Sin mora":"✓ Con mora","_rsmPrToggle(\""+ca+"\",\"sinMora\",\""+_jsAttr(id)+"\")"):"")+
+        // 📌 Fijar sí cambia el préstamo (y por eso pasa por fijarMoraPrest,
+        // que guarda). Solo en préstamos: el recargo de Por cobrar ya se
+        // decide al cobrar (ARREGLO 267).
+        (f.tipo!=="c"&&(f.fija||f.mora>0.009)?"<button onclick='fijarMoraPrest(\""+_jsAttr(id)+"\")' style='padding:6px 10px;border:1.5px solid var(--info);border-radius:8px;background:transparent;color:var(--info);font-size:11.5px;font-weight:800;cursor:pointer;font-family:inherit'>"+(f.fija?"📌 Cambiar recargo":"📌 Fijar recargo")+"</button>":"")+
       "</div></div>";
   }).join("");
 }
@@ -43165,10 +43289,14 @@ function _rsmPrCopiar(){
     navigator.clipboard.writeText(txt).then(ok,function(){ prompt("Copia el mensaje:",txt); });
   } else { prompt("Copia el mensaje:",txt); }
 }
+// wa.me convierte los emojis en "�" (ARREGLO 267): por ahí van sin ellos.
+function _sinDibujitos(t){
+  return String(t||"").replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]\uFE0F?\s?/gu,"").replace(/\uFE0F/g,"");
+}
 function _rsmPrWA(){
   var txt=_rsmPrTexto();
   if(!txt){alert("No hay nada que mandar: todos los préstamos están fuera del mensaje.");return;}
-  window.open("https://wa.me/?text="+encodeURIComponent(txt),"_blank");
+  window.open("https://wa.me/?text="+encodeURIComponent(_sinDibujitos(txt)),"_blank");
 }
 // ARREGLO 222 · socio: la marca vive en cada PRÉSTAMO (p.deSocio), que ya se
 // sincroniza registro por registro con su _mod. Una clave nueva en config
@@ -46314,11 +46442,12 @@ function rPrestamos(){
             "<div style='flex:1;min-width:0'>"+
               "<div style='font-size:12px;font-weight:800;color:var(--mal)'>Cobrar mora por atraso: "+f2(_moraPend)+" "+monP+"</div>"+
               "<div style='font-size:11.5px;color:var(--rj3-b);margin-top:3px'>"+
+                (_moraFija(p)?"📌 Fijado por ti el "+_ddmm(_moraFija(p).iso)+": ya no sube.":
                 _moraDet.cuotas.map(function(mc){
                   return "Cuota "+mc.n+" · "+mc.dias+" día"+(mc.dias!==1?"s":"")+" de atraso · multa "+f2(mc.multa)+" + juros "+f2(mc.juros);
-                }).join("<br>")+
+                }).join("<br>"))+
               "</div>"+
-              "<div style='font-size:10.5px;color:var(--rj4-d);margin-top:4px'>"+_moraDet.cfg.multaPct+"% de multa + "+_moraDet.cfg.jurosPctMes+"% al mes prorrateado por día"+(_moraDet.cfg.diasGracia>0?" · "+_moraDet.cfg.diasGracia+" días de gracia":"")+" — se ajusta en ⚙️ Configuración</div>"+
+              (_moraFija(p)?"":"<div style='font-size:10.5px;color:var(--rj4-d);margin-top:4px'>"+_moraDet.cfg.multaPct+"% de multa + "+_moraDet.cfg.jurosPctMes+"% al mes prorrateado por día"+(_moraDet.cfg.diasGracia>0?" · "+_moraDet.cfg.diasGracia+" días de gracia":"")+" — se ajusta en ⚙️ Configuración</div>")+
               (_chkMora?"<div style='font-size:11.5px;color:var(--rj2-b);font-weight:700;margin-top:5px'>Del dinero que recibas se descuenta primero la mora; el resto va contra la cuota.</div>":"<div style='font-size:11.5px;color:var(--tx3);margin-top:5px'>Desmarcada: la mora queda registrada y pendiente para cobrarla después.</div>")+
             "</div>"+
           "</label>"+
@@ -46493,6 +46622,7 @@ function rPrestamos(){
           "</div>"+
         "</div>"
       :"")+
+      _htmlMoraFija(p)+
       (_cuPr?
         "<div class='pr-next'>"+
           "<div class='pr-next-l'>📅 <b>Próxima cuota:</b> <em>Cuota "+_cuPr.n+"</em> vence el <em>"+_escAud(_cuPr.fecha)+"</em></div>"+
